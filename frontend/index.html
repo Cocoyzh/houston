@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Houston</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' fill='%23202a26'/%3E%3Cpath d='M3 10h7v6H3zM13 10h4v6h-4z' fill='%23eef2ee'/%3E%3Cpath d='M19 10h4v6h-4z' fill='%2363c98a'/%3E%3C/svg%3E" />
+    <!-- 在样式生效前定下深浅色，避免首屏先白后黑地闪一下。和 src/prefs.ts 的 applyTheme 一致 -->
+    <script>
+      try {
+        var t = (JSON.parse(localStorage.getItem('houston.prefs') || '{}').theme) || 'system'
+        if (t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        document.documentElement.dataset.theme = t
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

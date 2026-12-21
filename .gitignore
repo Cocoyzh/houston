@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# 虚拟环境（uv 自动管理，不入库）
+.venv/
+
+# 环境变量：含密码，绝不入库；将来需要模板时用 .env.example
+.env
+.env.*
+!.env.example
+
+# 工具缓存
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 编辑器 / IDE
+.idea/
+.vscode/
+.jbeval/
+
+# macOS
+.DS_Store
+
+# 参考实现（对照用，不进本仓库）
+reference/
+
+# 会话工具目录
+.zcode/
+
+docs/
+# 概念课的小实验（psql / docker / 信号等），只留本地；要进对外文章的实验放 backend/scripts/
+experiments/
+# RoveExecutor 的每次运行工作区
+workspaces/
+
+# Postman 在本地自动生成的工作区文件
+.postman/
+postman/

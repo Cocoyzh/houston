@@ -1,0 +1,9 @@
+# 白名单：先全部排除，再放行需要的。以后目录里多出什么（密钥、缓存），默认都不会进镜像
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app
+!migrations
+**/__pycache__
+**/.DS_Store

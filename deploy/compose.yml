@@ -1,0 +1,148 @@
+# 全栈（S6-D1）。不要直接 docker compose up，用 deploy/up.sh：它先生成 .env、构建沙箱镜像。
+# 和根目录的 docker-compose.yml（开发用，只有依赖服务）是两个独立的 compose 项目，数据卷互不影响，可以同时开。
+name: houston
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}  # 默认不限大小，会写满磁盘
+
+x-backend: &backend
+  image: houston-backend:local
+  restart: unless-stopped
+  logging: *logging
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://agentrunner:${POSTGRES_PASSWORD}@postgres:5432/agentrunner
+  REDIS_URL: redis://redis:6379/0
+  OTEL_ENDPOINT: http://jaeger:4318/v1/traces
+  # 工作区路径由宿主机上的 dockerd 解析，所以容器内外必须同名
+  WORKSPACE_ROOT: ${WORKSPACE_ROOT}
+  # 配置类要求必填，但 worker 和迁移都不签发、不校验 JWT：给一个没用的值，真密钥只给 api
+  JWT_SECRET: unused-outside-api-000000000000000000
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentrunner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: agentrunner
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      # -h 127.0.0.1：首次初始化时 PG 会先起一个只听 socket 的临时实例，不写 -h 会误报"能用了"
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agentrunner"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *logging
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:${JAEGER_PORT:-16687}:16686"]  # 没有登录，只给本机看
+    restart: unless-stopped
+    logging: *logging
+
+  # 一次性：跑完迁移就退出。失败的话 api 和 worker 都不会启动
+  migrate:
+    <<: *backend
+    build: ../backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *backend
+    # --forwarded-allow-ips '*'：信任任何直连对端给的 X-Forwarded-For。成立的前提是 api 不发布端口，
+    # 外部请求只能经过 nginx，而 nginx 会覆盖这个头。给 api 加 ports 就等于允许伪造 IP
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    environment:
+      <<: *backend-env
+      JWT_SECRET: ${JWT_SECRET}
+      LLM_KEY_SECRET: ${LLM_KEY_SECRET}  # 加密用户的 LLM key。只给 api 和 proxy，不给 worker
+      LLM_KEY_REQUIRED: ${LLM_KEY_REQUIRED:-false}  # 真 Rove 才需要 key，由 up.sh 决定
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      TRACE_UI_URL: http://localhost:${JAEGER_PORT:-16687}  # 给浏览器打开的链接
+    volumes:
+      - ${WORKSPACE_ROOT}:${WORKSPACE_ROOT}:ro  # 只读：api 只下载产物，不写
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  # LLM 代理（P0）：沙箱只拿到假 key，真 key 在这里换上。不发布端口，外面访问不到
+  # 只能开一份、一个进程：同一任务的并发数记在内存里。写死容器名，compose 就不允许扩成多份
+  # worker 按这个名字把它接进每个任务的沙箱网络（P0-3）。重建容器（改配置后 up）会断开正在跑的沙箱，重启不会
+  proxy:
+    <<: *backend
+    container_name: houston-proxy
+    command: ["uvicorn", "app.proxy.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *backend-env
+      LLM_KEY_SECRET: ${LLM_KEY_SECRET}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    stop_grace_period: 30s  # 等正在进行的调用收尾，把用量记上
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker.main"]
+    environment:
+      <<: *backend-env
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE}
+      SANDBOX_PREFIX: houston-stack  # 和开发环境的沙箱区分开，down.sh 按它清理
+      SANDBOX_PROXY_CONTAINER: houston-proxy  # 选了 key 的任务：沙箱只连得到它；其余任务完全断网
+      ROVE_COMMAND: ${ROVE_COMMAND}
+    # 已知风险：能访问 docker.sock 约等于宿主机 root。只给 worker，绝不给沙箱
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${WORKSPACE_ROOT}:${WORKSPACE_ROOT}
+    group_add: ["${DOCKER_GID}"]  # docker.sock 的属组，每台机器不一样
+    init: true  # tini 做 PID 1：把 SIGTERM 转给 worker，并回收 git 等子进程留下的僵尸
+    # SIGTERM 后不再认领，等手上的任务跑完。超时被强杀也没关系：租约过期后由别的 worker 从检查点继续
+    stop_grace_period: 30s
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+
+  web:
+    image: houston-web:local
+    build: ../frontend
+    # 唯一的入口。默认只给本机：还没有 HTTPS，对外开放的话密码会明文传输
+    ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-qO/dev/null", "http://127.0.0.1/api/health"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  pgdata:

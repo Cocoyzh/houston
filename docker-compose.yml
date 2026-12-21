@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: agentrunner
+      POSTGRES_PASSWORD: agentrunner
+      POSTGRES_DB: agentrunner
+    ports:
+      - "54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentrunner"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "63799:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # 追踪后端（S5-D4）。all-in-one：接收 + 存储 + UI 在一个进程里，数据只在内存，重启就没了，只用于开发。
+  # API 和 worker 用 OTLP/HTTP 发到 4318（.env 里配 OTEL_ENDPOINT），浏览器打开 16686 看 trace
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "16686:16686"  # UI
+      - "4318:4318"    # OTLP/HTTP 接收
+
+volumes:
+  pgdata:
