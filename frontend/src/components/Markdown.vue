@@ -5,7 +5,8 @@ import { computed } from 'vue'
 
 const props = defineProps<{ text: string }>()
 
-type Inline = { t: 'text' | 'code' | 'b'; v: string }
+type Leaf = { t: 'text' | 'code'; v: string }
+type Inline = Leaf | { t: 'b'; parts: Leaf[] }
 type Block =
   | { k: 'p'; parts: Inline[] }
   | { k: 'h'; level: number; parts: Inline[] }
@@ -13,13 +14,25 @@ type Block =
   | { k: 'code'; v: string }
   | { k: 'table'; head: Inline[][]; rows: Inline[][][] }
 
+function inlineCode(s: string): Leaf[] {
+  const out: Leaf[] = []
+  let last = 0
+  for (const m of s.matchAll(/`([^`]+)`/g)) {
+    if (m.index! > last) out.push({ t: 'text', v: s.slice(last, m.index) })
+    out.push({ t: 'code', v: m[1] })
+    last = m.index! + m[0].length
+  }
+  if (last < s.length) out.push({ t: 'text', v: s.slice(last) })
+  return out
+}
+
 function inline(s: string): Inline[] {
   const out: Inline[] = []
-  const re = /`([^`]+)`|\*\*([^*]+)\*\*/g
+  const re = /`([^`]+)`|\*\*((?:(?!\*\*).)+)\*\*/g
   let last = 0
   for (const m of s.matchAll(re)) {
     if (m.index! > last) out.push({ t: 'text', v: s.slice(last, m.index) })
-    out.push(m[1] !== undefined ? { t: 'code', v: m[1] } : { t: 'b', v: m[2] })
+    out.push(m[1] !== undefined ? { t: 'code', v: m[1] } : { t: 'b', parts: inlineCode(m[2]) })
     last = m.index! + m[0].length
   }
   if (last < s.length) out.push({ t: 'text', v: s.slice(last) })
@@ -83,21 +96,21 @@ const blocks = computed<Block[]>(() => {
     <template v-for="(b, i) in blocks" :key="i">
       <pre v-if="b.k === 'code'" class="code">{{ b.v }}</pre>
       <div v-else-if="b.k === 'h'" :class="['h', `h${b.level}`]">
-        <template v-for="(p, j) in b.parts" :key="j"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'">{{ p.v }}</b><template v-else>{{ p.v }}</template></template>
+        <template v-for="(p, j) in b.parts" :key="j"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'"><template v-for="(c, ci) in p.parts" :key="ci"><code v-if="c.t === 'code'">{{ c.v }}</code><template v-else>{{ c.v }}</template></template></b><template v-else>{{ p.v }}</template></template>
       </div>
       <component :is="b.k" v-else-if="b.k === 'ul' || b.k === 'ol'">
         <li v-for="(it, j) in b.items" :key="j">
-          <template v-for="(p, k) in it" :key="k"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'">{{ p.v }}</b><template v-else>{{ p.v }}</template></template>
+          <template v-for="(p, k) in it" :key="k"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'"><template v-for="(c, ci) in p.parts" :key="ci"><code v-if="c.t === 'code'">{{ c.v }}</code><template v-else>{{ c.v }}</template></template></b><template v-else>{{ p.v }}</template></template>
         </li>
       </component>
       <div v-else-if="b.k === 'table'" class="tbl">
         <table>
-          <thead><tr><th v-for="(c, j) in b.head" :key="j"><template v-for="(p, k) in c" :key="k"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'">{{ p.v }}</b><template v-else>{{ p.v }}</template></template></th></tr></thead>
-          <tbody><tr v-for="(r, j) in b.rows" :key="j"><td v-for="(c, k) in r" :key="k"><template v-for="(p, m) in c" :key="m"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'">{{ p.v }}</b><template v-else>{{ p.v }}</template></template></td></tr></tbody>
+          <thead><tr><th v-for="(c, j) in b.head" :key="j"><template v-for="(p, k) in c" :key="k"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'"><template v-for="(q, qi) in p.parts" :key="qi"><code v-if="q.t === 'code'">{{ q.v }}</code><template v-else>{{ q.v }}</template></template></b><template v-else>{{ p.v }}</template></template></th></tr></thead>
+          <tbody><tr v-for="(r, j) in b.rows" :key="j"><td v-for="(c, k) in r" :key="k"><template v-for="(p, m) in c" :key="m"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'"><template v-for="(q, qi) in p.parts" :key="qi"><code v-if="q.t === 'code'">{{ q.v }}</code><template v-else>{{ q.v }}</template></template></b><template v-else>{{ p.v }}</template></template></td></tr></tbody>
         </table>
       </div>
       <p v-else-if="b.k === 'p'">
-        <template v-for="(p, j) in b.parts" :key="j"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'">{{ p.v }}</b><template v-else>{{ p.v }}</template></template>
+        <template v-for="(p, j) in b.parts" :key="j"><code v-if="p.t === 'code'">{{ p.v }}</code><b v-else-if="p.t === 'b'"><template v-for="(c, ci) in p.parts" :key="ci"><code v-if="c.t === 'code'">{{ c.v }}</code><template v-else>{{ c.v }}</template></template></b><template v-else>{{ p.v }}</template></template>
       </p>
     </template>
   </div>

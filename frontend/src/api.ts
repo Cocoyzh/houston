@@ -9,7 +9,7 @@ export interface Task {
   id: string
   title: string
   prompt: string
-  executor_type: 'mock' | 'rove'
+  executor_type: 'mock' | 'rove' | 'pi'
   test_command: string | null
   repo_url: string | null
   ref: string | null // 用户填的分支（P0.5），null = 默认分支；更早的任务没记
@@ -89,7 +89,7 @@ export type RepoFilter = string | typeof NO_REPO | null
 export interface TaskCreate {
   title: string
   prompt: string
-  executor_type: 'mock' | 'rove'
+  executor_type: 'mock' | 'rove' | 'pi'
   repo_url?: string
   ref?: string
   test_command?: string
@@ -220,6 +220,13 @@ export const api = {
   },
   getTask(id: string) {
     return request<Task>(`/tasks/${id}`)
+  },
+  updateTask(id: string, body: { title: string }) {
+    return request<Task>(`/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
   },
   /** key：同一份需求重复提交（比如超时后再点一次）时，后端返回已经建好的任务，不会建出两个 */
   createTask(body: TaskCreate, key: string) {

@@ -8,8 +8,8 @@ from app.db.base import Base
 
 from typing import Any
 
-# 落库前单条 message 的上限，和 Rove 翻译层的 MAX_FIELD_CHARS 一致
-MAX_MESSAGE_CHARS = 20_000
+# 落库前单条 message 的上限，和执行器翻译层的 MAX_FIELD_CHARS 一致
+MAX_MESSAGE_CHARS = 100_000
 
 
 def _scrub(value: Any) -> Any:

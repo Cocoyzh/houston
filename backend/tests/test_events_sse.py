@@ -17,7 +17,7 @@ from app.core.config import settings
 from app.models.task import Task, TaskStatus
 from app.models.user import User
 from app.services.events import TaskNotFound, append_event
-from app.services.notify import notify_task
+from app.services.notify import notify_task, publish_stream
 
 
 # ---------- 夹具与工具 ----------
@@ -362,3 +362,32 @@ async def test_poll_never_sees_terminal_without_final_event(factory) -> None:
     types = [r.type for r in rows]
     if status in TERMINAL:
         assert "done" in types, f"看到 {status} 却没有 done：{types}"
+
+
+async def test_ephemeral_stream_delta_forwarded_without_id_or_db_rows(client, factory) -> None:
+    """临时流式增量经 Redis 直推 SSE：不带 id:（不污染 Last-Event-ID）、不进数据库。"""
+    task_id = await _seed_task(factory, TaskStatus.RUNNING)
+    await _append(factory, task_id, "start")
+
+    async def produce() -> None:
+        await asyncio.sleep(0.15)
+        await publish_stream(task_id, 1, "assistant_delta", "你好，")
+        await publish_stream(task_id, 1, "assistant_delta", "世界")
+        await asyncio.sleep(0.15)
+        await _finish(factory, task_id, TaskStatus.SUCCEEDED)
+
+    producer = asyncio.create_task(produce())
+    try:
+        resp = await asyncio.wait_for(client.get(f"/tasks/{task_id}/events"), 5)
+    finally:
+        await producer
+
+    assert resp.status_code == 200
+    msgs = _parse(resp.text)
+    ephemerals = [m for m in msgs if "data" in m and "id" not in m]
+    persisted = [m for m in msgs if "id" in m]
+    assert ephemerals, f"没收到临时流式帧：{msgs}"
+    combined = "".join(json.loads(m["data"])["delta"] for m in ephemerals)
+    assert combined == "你好，世界"
+    assert all(json.loads(m["data"])["ephemeral"] is True for m in ephemerals)
+    assert _types(persisted) == ["start", "done"]

@@ -97,6 +97,7 @@ def url(path: str, task_id) -> str:
 
 # 要请求体的接口给一个合法的：不带 body 会在归属检查之前就被校验成 422，测不到归属
 BODIES = {
+    ("PATCH", "/tasks/{task_id}"): {"title": "新标题"},
     ("POST", "/tasks/{task_id}/turns"): {"prompt": "接着做"},
 }
 
@@ -142,6 +143,7 @@ async def test_anonymous_gets_401(anon_client: AsyncClient, world: World, method
 # 键是 (方法, 路径)
 OWNER_EXPECTED = {
     ("GET", "/tasks/{task_id}"): (TaskStatus.SUCCEEDED, 200),
+    ("PATCH", "/tasks/{task_id}"): (TaskStatus.SUCCEEDED, 200),
     ("DELETE", "/tasks/{task_id}"): (TaskStatus.SUCCEEDED, 204),
     ("GET", "/tasks/{task_id}/turns"): (TaskStatus.SUCCEEDED, 200),
     ("POST", "/tasks/{task_id}/turns"): (TaskStatus.SUCCEEDED, 201),

@@ -7,6 +7,7 @@
     查了个空就回去继续等，这次通知就白费了，只能等兜底超时。
 """
 
+import json
 import logging
 import uuid
 
@@ -31,3 +32,18 @@ async def notify_task(task_id: uuid.UUID) -> None:
         await get_redis().publish(task_channel(task_id), "1")
     except (RedisError, OSError) as e:
         logger.warning("notify failed task_id=%s: %s: %s", task_id, type(e).__name__, e)
+
+
+async def publish_stream(task_id: uuid.UUID, attempt: int, event_type: str, delta: str) -> None:
+    """发一条不落库的临时流式增量（如 assistant_delta），复用同一个 Redis 频道直推前端 SSE。
+
+    尽力而为：Redis 不可用或客户端漏收都无害，最终权威正文仍由 message_end 落库后补齐。
+    """
+    payload = json.dumps(
+        {"ephemeral": True, "type": event_type, "attempt": attempt, "delta": delta},
+        ensure_ascii=False,
+    )
+    try:
+        await get_redis().publish(task_channel(task_id), payload)
+    except (RedisError, OSError) as e:
+        logger.debug("stream publish failed task_id=%s: %s", task_id, type(e).__name__)

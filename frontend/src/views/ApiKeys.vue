@@ -47,7 +47,7 @@ async function revoke(k: ApiKey) {
 
 <template>
   <div>
-        <p class="intro">{{ t('给脚本用的长期凭证，请求时放在') }} <code>X-API-Key</code> {{ t('请求头里。不能用它来管理 API Key。') }}</p>
+        <p class="intro">{{ t('通过') }} <code>X-API-Key</code> {{ t('请求头鉴权。') }}</p>
 
         <form class="create" @submit.prevent="create">
           <label class="sr" for="key-name">{{ t('名称') }}</label>

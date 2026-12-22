@@ -36,7 +36,7 @@ async function restore(x: Task) {
 <template>
   <div class="page scroll">
     <header class="page-head"><h1>{{ t('已归档') }}</h1></header>
-    <p class="intro">{{ t('归档的任务只读，不能再继续对话，工作区会被回收；改动、日志和产物都还在。') }}</p>
+    <p class="intro">{{ t('已归档任务为只读，工作区会被回收，改动和日志保留。') }}</p>
     <p v-if="error" class="error">{{ error }}</p>
     <p v-if="tasks && !tasks.length" class="empty">{{ t('没有归档的任务') }}</p>
     <div v-else-if="tasks" class="list">

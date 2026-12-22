@@ -62,7 +62,7 @@ const total = computed(() =>
           </section>
           <p v-if="total.unpriced" class="notice">{{ t('有 {n} 次调用的模型没有配置单价，没有算进成本，实际花费会更高。', { n: num(total.unpriced) }) }}</p>
 
-          <p v-if="!rows.length" class="card empty">{{ t('这段时间没有 LLM 用量。演示 Agent 不调用 LLM，不会产生用量。') }}</p>
+          <p v-if="!rows.length" class="card empty">{{ t('该时间段暂无用量') }}</p>
           <div v-else class="card table-wrap">
             <table class="table">
               <thead>

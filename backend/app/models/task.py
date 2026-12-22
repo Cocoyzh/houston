@@ -22,6 +22,7 @@ class TaskStatus(str, Enum):
 class ExecutorType(str, Enum):
     MOCK = "mock"
     ROVE = "rove"
+    PI = "pi"
 
 class Task(Base):
     __tablename__ = "tasks"

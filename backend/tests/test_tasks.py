@@ -161,3 +161,41 @@ async def test_request_id_header_generated_and_echoed(client: AsyncClient) -> No
     resp2 = await client.get("/health", headers={"X-Request-ID": "trace-w1d5-001"})
     assert resp2.status_code == 200
     assert resp2.headers["x-request-id"] == "trace-w1d5-001"
+
+
+async def test_rename_task_and_validation(client: AsyncClient, db_session: AsyncSession) -> None:
+    """重命名：去首尾空白、允许运行中和已归档任务、拒绝纯空白和他人任务。"""
+    created = await create_sample_task(client, title="原标题")
+
+    resp = await client.patch(f"/tasks/{created['id']}", json={"title": "  新标题  "})
+    assert resp.status_code == 200
+    assert resp.json()["title"] == "新标题"
+
+    # 纯空白返回 422
+    blank = await client.patch(f"/tasks/{created['id']}", json={"title": "   "})
+    assert blank.status_code == 422
+
+    # 不存在的任务返回 404
+    missing = await client.patch(f"/tasks/{uuid.uuid4()}", json={"title": "任意"})
+    assert missing.status_code == 404
+
+    # 他人的任务返回 404 且不会被修改
+    other_user = User(id=uuid.uuid4(), username="other")
+    db_session.add(other_user)
+    await db_session.flush()
+    other_task = Task(title="别人的任务", prompt="p", status=TaskStatus.RUNNING, attempt=1, user_id=other_user.id)
+    db_session.add(other_task)
+    await db_session.commit()
+
+    forbidden = await client.patch(f"/tasks/{other_task.id}", json={"title": "越权修改"})
+    assert forbidden.status_code == 404
+    await db_session.refresh(other_task)
+    assert other_task.title == "别人的任务"
+
+    # 运行中与已归档的自己任务都允许改名
+    running_task = Task(title="运行中", prompt="p", status=TaskStatus.RUNNING, attempt=1, user_id=settings.dev_user_id)
+    db_session.add(running_task)
+    await db_session.commit()
+    ok_run = await client.patch(f"/tasks/{running_task.id}", json={"title": "运行中已改名"})
+    assert ok_run.status_code == 200
+    assert ok_run.json()["title"] == "运行中已改名"

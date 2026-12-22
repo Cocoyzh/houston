@@ -17,6 +17,8 @@ class ExecutionContext:
     prompt: str
     # (event_type, message, payload=None) 异步回调闭包，让执行器无需感知数据库细节
     emit: Callable[..., Awaitable[None]] = field(repr=False)
+    # 临时流式增量回调（不落库，经 Redis pub/sub 直推 SSE）；为 None 表示不推流式增量
+    stream_delta: Callable[[str, str], Awaitable[None]] | None = field(default=None, repr=False)
     test_command: str | None = None
     # 仓库来源（S2-D5）：两者同时有或同时没有（数据库 CHECK 约束保证）。worker 按 commit_sha 拉取
     repo_url: str | None = None

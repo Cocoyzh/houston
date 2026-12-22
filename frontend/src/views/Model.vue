@@ -79,14 +79,14 @@ async function remove(k: LlmKey) {
 <template>
   <div>
     <div class="intro-row">
-      <p class="intro">{{ t('Houston 不提供模型。Agent 用你自己的模型账号工作，费用由厂商直接向你收取。key 加密保存，只由平台代理在请求出门时转发，不会进入沙箱。') }}</p>
+      <p class="intro">{{ t('Key 加密保存，仅由代理转发，不进入沙箱。') }}</p>
       <button v-if="keys && !form" class="btn primary small" @click="open()">{{ t('添加 key') }}</button>
     </div>
 
     <form v-if="form" class="card" @submit.prevent="save">
       <h2>{{ form.id ? t('修改') : t('添加 key') }}</h2>
       <label>{{ t('名称') }}
-        <input ref="nameInput" v-model="form.name" class="input" required maxlength="32" autocomplete="off" :placeholder="t('给自己看的，例如 个人、公司')" />
+        <input ref="nameInput" v-model="form.name" class="input" required maxlength="32" autocomplete="off" :placeholder="t('例如：个人、公司')" />
       </label>
       <label>{{ t('厂商') }}
         <span v-if="form.id" class="fixed">{{ providerName(form.provider) }}</span>
@@ -96,18 +96,18 @@ async function remove(k: LlmKey) {
       </label>
       <label>{{ t('厂商的 API Key') }}
         <input v-model="form.key" class="input" type="password" :required="!form.id" maxlength="520" autocomplete="off" spellcheck="false" :placeholder="form.id ? t('末四位 {h}，不换就留空', { h: form.hint }) : ''" />
-        <small>{{ t('加密保存，保存后页面上不会再显示完整内容。') }}</small>
+        <small>{{ t('保存后不可再查看完整内容') }}</small>
       </label>
       <label>{{ t('默认模型') }}
         <input v-model="form.model" class="input" required maxlength="100" list="models" autocomplete="off" spellcheck="false" :placeholder="current?.models[0] ? t('例如 {m}', { m: current.models[0] }) : t('填写厂商文档里的模型名')" />
       </label>
       <label>{{ t('轻量模型（可选）') }}
         <input v-model="form.fast" class="input" maxlength="100" list="models" autocomplete="off" spellcheck="false" />
-        <small>{{ t('查找代码这类简单工作会用它，通常更便宜。不填就都用默认模型。') }}</small>
+        <small>{{ t('用于检索等轻量步骤，留空则沿用默认模型') }}</small>
       </label>
-      <label>{{ t('每个任务最多用多少 token（单位：万）') }}
+      <label>{{ t('单任务 token 上限（万）') }}
         <input v-model.number="form.limit" class="input" type="number" min="0.0001" max="100000000" step="any" :placeholder="t('不限')" />
-        <small>{{ t('用到这么多，Agent 就不能再调用模型，任务会失败。留空表示不限。') }}</small>
+        <small>{{ t('达到上限后中止任务，留空不限') }}</small>
       </label>
       <datalist id="models"><option v-for="m in current?.models" :key="m" :value="m" /></datalist>
       <p v-if="error" class="error" role="alert">{{ error }}</p>

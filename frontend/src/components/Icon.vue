@@ -16,6 +16,9 @@ const PATHS = {
   external: 'M6 3H3v10h10v-3M9 3h4v4M13 3 7.5 8.5',
   redo: 'M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3',
   panel: 'M2.5 3h11v10h-11zM10 3v10',
+  sidebar: 'M2.5 3h11v10h-11zM6 3v10',
+  file: 'M4 2.5h5l3 3v8H4zM9 2.5V5.5h3',
+  code: 'M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5l-2 9',
   down: 'M8 3v10M4 9l4 4 4-4',
   chev: 'M4 6l4 4 4-4',
   lock: 'M3.5 7h9v6.5h-9zM5.5 7V5a2.5 2.5 0 0 1 5 0v2',
@@ -26,6 +29,10 @@ const PATHS = {
   term: 'M4 5l3 3-3 3M8.5 11H12',
   more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
   x: 'M4 4l8 8M12 4l-8 8',
+  edit: 'M11.5 2.5l2 2L5.5 12.5H3.5v-2z',
+  left: 'M10 3.5L5.5 8 10 12.5',
+  right: 'M6 3.5L10.5 8 6 12.5',
+  expand: 'M9.5 2.5H13.5v4M6.5 13.5H2.5v-4M13.5 2.5l-4.5 4.5M2.5 13.5l4.5-4.5',
 }
 defineProps<{ name: keyof typeof PATHS }>()
 </script>

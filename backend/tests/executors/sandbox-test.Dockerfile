@@ -3,3 +3,4 @@
 ARG BASE=houston-sandbox-base:test
 FROM ${BASE}
 COPY fake_rove.py /opt/houston/fake_rove.py
+COPY fake_pi.py /opt/houston/fake_pi.py

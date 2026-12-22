@@ -65,14 +65,58 @@ async def _git(workspace: Path, *args: str, bare_init: bool = False, git_dir: Pa
         raise ArtifactError(f"git {args[0]} 失败：{err.decode(errors='replace')[-500:]}")
 
 
+# EXCLUDES 去掉 :(exclude,glob) 前缀，供 git rm --cached 从检出基线里剔除仓库自带的排除路径
+_EXCLUDE_SPECS = tuple(p.replace(":(exclude,glob)", ":(glob)", 1) for p in EXCLUDES)
+
+
 async def snapshot_baseline(workspace: Path, git_dir: Path | None = None) -> None:
-    """Rove 启动前调用：把工作区当前内容提交进私有仓库（默认是本 attempt 的 <attempt>.git）。工作区为空时基线是空树。"""
+    """Agent 启动前调用：把工作区当前内容提交进私有仓库（默认是本 attempt 的 <attempt>.git）。工作区为空时基线是空树。"""
     git_dir = git_dir or baseline_dir(workspace)
     # 同一 attempt 的残留（worker 崩溃后重跑）：重新拍。放进线程池，不占住事件循环饿死心跳（S4-D1）
     await asyncio.to_thread(shutil.rmtree, git_dir, ignore_errors=True)
     await _git(workspace, "init", "--quiet", "--bare", str(git_dir), bare_init=True, git_dir=git_dir)
     await _git(workspace, "add", "--all", "--force", "--", ".", *EXCLUDES, git_dir=git_dir)
     await _git(workspace, "commit", "--quiet", "--allow-empty", "-m", "houston baseline", git_dir=git_dir)
+
+
+async def snapshot_baseline_from_checkout(workspace: Path, commit_sha: str, git_dir: Path | None = None) -> None:
+    """刚完成 repo.checkout 后的快速基线（仅在 Agent 从未启动过时调用）：
+
+    直接把刚刚由 worker 自己拉进 workspace/.git/objects 的 pack 独立拷贝进私有 bare 仓库
+    （不建硬链接、不拷 config/hooks），跳过对上万文件重新哈希压缩写松散对象的 10+ 秒开销。
+    """
+    git_dir = git_dir or baseline_dir(workspace)
+    fmt = "sha256" if len(commit_sha) == 64 else "sha1"
+    await asyncio.to_thread(shutil.rmtree, git_dir, ignore_errors=True)
+    await _git(
+        workspace, "init", "--quiet", "--bare", f"--object-format={fmt}", str(git_dir),
+        bare_init=True, git_dir=git_dir,
+    )
+    src_objects = workspace / ".git" / "objects"
+    dst_objects = git_dir / "objects"
+
+    def _copy_objects() -> None:
+        shutil.rmtree(dst_objects, ignore_errors=True)
+        shutil.copytree(src_objects, dst_objects, symlinks=False)
+
+    await asyncio.to_thread(_copy_objects)
+    await _git(workspace, "update-ref", "HEAD", commit_sha, git_dir=git_dir)
+    await _git(workspace, "read-tree", "HEAD", git_dir=git_dir)
+    # 如果上游仓库本身提交了 EXCLUDES 里的路径（如 __pycache__），从基线 index 移除后再建一次基线 commit
+    await _git(workspace, "rm", "--cached", "-r", "--quiet", "--ignore-unmatch", "--", *_EXCLUDE_SPECS, git_dir=git_dir)
+    # 若 rm 未改动 index（绝大多数仓库），HEAD 本身就是干净基线；否则提交剔除后的树
+    proc = await asyncio.create_subprocess_exec(
+        "git", f"--git-dir={git_dir}", "diff", "--cached", "--quiet", "HEAD",
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_INDEX_FILE": str(git_dir / "houston.index"),
+        },
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    )
+    if await proc.wait() != 0:
+        await _git(workspace, "commit", "--quiet", "--allow-empty", "-m", "houston baseline", git_dir=git_dir)
 
 
 TURN_BASELINE_READY = "houston-ready"

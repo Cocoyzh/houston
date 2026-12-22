@@ -34,7 +34,15 @@ export const repoFilter = ref('')
 export const railRefresh = ref(0)
 
 /** 还没提交的需求：切到别的页面再回来还在 */
-export const draft = reactive({ prompt: '', repo_url: '', ref: '', test_command: '', llm_key_id: '', llm_model: '' })
+export const draft = reactive({
+  prompt: '',
+  executor_type: 'pi' as 'rove' | 'pi',
+  repo_url: '',
+  ref: '',
+  test_command: '',
+  llm_key_id: '',
+  llm_model: '',
+})
 /** 追问还没发出去的话，按任务分开存：切到别的任务再回来还在 */
 export const followDrafts = reactive<Record<string, string>>({})
 /** 加一就让输入框获得焦点 */

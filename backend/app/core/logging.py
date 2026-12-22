@@ -28,6 +28,22 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+def is_healthy_probe(path: str, status: int) -> bool:
+    """成功的健康检查不记日志：它们会把有用的日志挤出保留范围。失败的照常记，那正是要看的。"""
+    return path == "/health" and status == 200
+
+
+class HealthProbeFilter(logging.Filter):
+    """丢掉 uvicorn 访问日志里成功的健康检查。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn.access 的参数：(客户端地址, 方法, 路径, HTTP 版本, 状态码)。格式变了就放行，不能丢日志
+        args = record.args
+        if not isinstance(args, tuple) or len(args) != 5:
+            return True
+        return not is_healthy_probe(args[2], args[4])
+
+
 def setup_logging(level: str = "INFO") -> None:
     """初始化全局日志格式，挂载 RequestIdFilter。"""
     handler = logging.StreamHandler(sys.stdout)
@@ -42,3 +58,6 @@ def setup_logging(level: str = "INFO") -> None:
     root_logger = logging.getLogger()
     root_logger.setLevel(level.upper())
     root_logger.addHandler(handler)
+
+    # uvicorn 先配好自己的日志再导入应用，所以这里加的 filter 不会被它覆盖
+    logging.getLogger("uvicorn.access").addFilter(HealthProbeFilter())

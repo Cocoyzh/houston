@@ -72,7 +72,6 @@ async function toggle() {
     <template v-if="draft.repo_url">
       <label class="row"><span>{{ t('分支') }}</span><input v-model="draft.ref" class="input mono" spellcheck="false" :placeholder="t('默认分支')" /></label>
       <label class="row"><span>{{ t('测试命令') }}</span><input v-model="draft.test_command" class="input mono" spellcheck="false" :placeholder="t('不跑测试')" /></label>
-      <p class="note">{{ t('分支和测试命令按仓库记住，下次选这个仓库时自动填上') }}</p>
     </template>
 
     <div class="h">{{ t('其他') }}</div>
@@ -82,10 +81,10 @@ async function toggle() {
     </form>
     <button type="button" :class="['opt', { sel: !draft.repo_url }]" @click="none">
       <Icon v-if="!draft.repo_url" name="check" /><span v-else />
-      <span>{{ t('不用仓库') }}<small class="sans">{{ t('在空工作区里跑，适合写脚本、查资料') }}</small></span><span />
+      <span>{{ t('不用仓库') }}</span><span />
     </button>
     <div class="opt dis">
-      <span /><span>{{ t('连接 GitHub') }}<small class="sans">{{ t('列出你的仓库，支持私有仓库、推分支、开 PR') }}</small></span><span class="r">{{ t('即将支持') }}</span>
+      <span /><span>{{ t('连接 GitHub') }}</span><span class="r">{{ t('即将支持') }}</span>
     </div>
   </Popover>
 </template>

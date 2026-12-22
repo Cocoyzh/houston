@@ -68,7 +68,9 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    const body: TaskCreate = { title: titleFrom(draft.prompt), prompt: draft.prompt, executor_type: 'rove' }
+    // 没选 key 时用 Rove：只有演示模式允许不带 key 提交，它的沙箱里只有假 Rove，没有 Pi
+    const executor_type = draft.llm_key_id ? draft.executor_type : 'rove'
+    const body: TaskCreate = { title: titleFrom(draft.prompt), prompt: draft.prompt, executor_type }
     const repo = draft.repo_url.trim()
     // 空字符串不发：后端的 min_length=1 会把 "" 判成 422
     if (repo) body.repo_url = repo
@@ -97,21 +99,20 @@ async function submit() {
 <template>
   <form class="composer" @submit.prevent="submit">
     <label class="sr" for="prompt">{{ t('要 Agent 做什么') }}</label>
-    <textarea id="prompt" ref="box" v-model="draft.prompt" rows="3" :placeholder="t('描述要做什么，以及怎样算完成。例如：修复最后一页返回空数据的问题，并补上测试')"
+    <textarea id="prompt" ref="box" v-model="draft.prompt" rows="3" :placeholder="t('输入任务描述…')"
       @input="grow" @keydown.enter.meta.prevent="submit" @keydown.enter.ctrl.prevent="submit" />
     <div class="cbar">
       <RepoPicker v-model:open="repoOpen" />
-      <ModelPicker v-model:key-id="draft.llm_key_id" v-model:model="draft.llm_model" />
+      <ModelPicker v-model:agent="draft.executor_type" v-model:key-id="draft.llm_key_id" v-model:model="draft.llm_model" />
       <Popover v-model="testOpen" :width="320">
         <template #trigger>
-          <button type="button" class="chip" :title="t('Agent 做完后运行，用来检查结果')" @click="testOpen = !testOpen">
+          <button type="button" class="chip" :title="t('测试命令')" @click="testOpen = !testOpen">
             <Icon name="term" /><span :class="{ mono: draft.test_command }">{{ draft.test_command || t('不跑测试') }}</span>
           </button>
         </template>
         <label class="test">{{ t('测试命令') }}
           <input v-model="draft.test_command" class="input mono" spellcheck="false" placeholder="python -m pytest -q" @keydown.enter.prevent="testOpen = false" />
         </label>
-        <p class="note">{{ t('Agent 做完后在同一个环境里运行。退出码 0 算通过') }}</p>
       </Popover>
       <span class="spacer" />
       <span class="hint">{{ t('⌘ Enter 提交') }}</span>

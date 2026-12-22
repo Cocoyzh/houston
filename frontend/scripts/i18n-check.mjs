@@ -9,6 +9,7 @@ const EXTRA = [
   '连接中', '实时', '断线重连中', '已结束', // RecordPanel
   '账户', '偏好', '模型', 'API Keys', '跟随系统', '浅色', '深色', // Settings
   '新增', '删除', '改名', // DiffView
+  '全部', '对话', '工具', '系统', '异常', // RawEvents
 ]
 const files = []
 const walk = (d) => readdirSync(d).forEach((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : /\.(vue|ts)$/.test(f) && files.push(join(d, f))))

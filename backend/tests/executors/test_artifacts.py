@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 from app.services.artifacts import ARTIFACT_FILES, ArtifactName, artifacts_dir, baseline_dir
-from app.worker.artifacts import snapshot_baseline, write_patch
+from app.worker import repo
+from app.worker.artifacts import snapshot_baseline, snapshot_baseline_from_checkout, write_patch
 from app.worker.executors.base import ExecutionContext
 from app.worker.executors.rove import RoveExecutor
 from tests.executors.test_rove_executor import FAKE_ROVE, TIMEOUT, Recorder
@@ -271,4 +272,27 @@ async def test_no_test_command_no_test_output(tmp_path):
     ex, ctx, rec, ws = make(tmp_path, "ok")
     await asyncio.wait_for(ex.run(ctx), TIMEOUT)
     assert (artifacts_dir(ws) / ARTIFACT_FILES[ArtifactName.PATCH]).exists()
+
+
+async def test_snapshot_baseline_from_checkout_strips_excludes_and_resists_git_tampering(tmp_path):
+    """快速基线：复用 checkout 的 pack、剔除仓库自带的 EXCLUDES，且删掉工作区 .git 也不影响算 patch。"""
+    src = tmp_path / "src"
+    src.mkdir()
+    git(src, "init", "-q")
+    write(src, {"app.py": "x = 1\n", "__pycache__/app.cpython-313.pyc": b"\x00cached"})
+    git(src, "add", "--force", ".")
+    git(src, "commit", "-q", "-m", "init")
+    sha = git(src, "rev-parse", "HEAD").stdout.strip()
+
+    ws = tmp_path / str(uuid.uuid4()) / "1"
+    ws.mkdir(parents=True)
+    await repo.checkout(ws, f"file://{src}", sha, protocols=("file",))
+    await snapshot_baseline_from_checkout(ws, sha)
+
+    # 模拟 Agent 删掉工作区里的 .git 并改代码
+    shutil.rmtree(ws / ".git")
+    (ws / "app.py").write_text("x = 2\n")
+    text, _ = await patch_of(ws)
+    assert "-x = 1" in text and "+x = 2" in text
+    assert "__pycache__" not in text
     assert not (artifacts_dir(ws) / ARTIFACT_FILES[ArtifactName.TEST_OUTPUT]).exists()

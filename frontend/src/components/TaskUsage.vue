@@ -25,10 +25,10 @@ const unpriced = computed(() => (rows.value ?? []).some((r) => r.cost_usd === nu
 
 <template>
   <p v-if="error" class="error">{{ error }}</p>
-  <p v-if="rows && !rows.length" class="empty">{{ t('这个任务没有 LLM 用量。演示 Agent 不调用 LLM。') }}</p>
+  <p v-if="rows && !rows.length" class="empty">{{ t('暂无用量记录') }}</p>
   <template v-else-if="rows">
     <div class="table-wrap">
-      <table class="table">
+      <table class="table compact">
         <thead>
           <tr><th>{{ t('执行') }}</th><th>{{ t('模型') }}</th><th class="r">{{ t('调用') }}</th><th class="r">{{ t('输入') }}</th><th class="r">{{ t('读缓存') }}</th><th class="r">{{ t('写缓存') }}</th><th class="r">{{ t('输出') }}</th><th class="r">{{ t('成本') }}</th></tr>
         </thead>
@@ -46,6 +46,13 @@ const unpriced = computed(() => (rows.value ?? []).some((r) => r.cost_usd === nu
         </tbody>
       </table>
     </div>
-    <p class="muted small">{{ t('估算成本合计 {c}', { c: usd(cost) }) }}<template v-if="unpriced">{{ t('，不含没有配置单价的模型') }}</template></p>
+    <p class="muted small">{{ t('估算成本合计 {c}', { c: usd(cost) }) }}<template v-if="unpriced">{{ t('，不含未定价模型') }}</template></p>
   </template>
 </template>
+
+<style scoped>
+.compact th, .compact td { padding: 6px 8px; font-size: 12px; }
+.compact .mono { font-size: 12px; }
+.small { font-size: 12px; margin: 8px 0 0; }
+.empty { padding: 12px 0; font-size: 13px; }
+</style>

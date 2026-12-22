@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -165,31 +166,85 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def read_jsonl_checkpoint(
+    workspace: Path, parts: Sequence[str], max_bytes: int = MAX_CHECKPOINT_BYTES
+) -> VerifiedCheckpoint:
+    """安全读取工作区里的 JSONL 会话文件（如 Pi 的 session.jsonl）作为检查点。
+
+    逐级 O_NOFOLLOW 防软链接、限制最大 10 MiB、去掉末尾不完整的半行，再逐行确认是合法 JSON 对象。
+    """
+    raw = _read_regular_file(workspace, list(parts), max_bytes)
+    if not raw:
+        raise CheckpointRejected("会话文件为空")
+    if not raw.endswith(b"\n"):
+        if b"\n" not in raw:
+            raise CheckpointRejected("会话文件没有完整行")
+        raw = raw.rsplit(b"\n", 1)[0] + b"\n"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise CheckpointRejected(f"会话文件不是合法 UTF-8：{e}") from e
+    valid_lines: list[str] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError as e:
+            raise CheckpointRejected(f"会话文件第 {idx} 行不是合法 JSON：{e}") from e
+        if not isinstance(obj, dict):
+            raise CheckpointRejected(f"会话文件第 {idx} 行不是 JSON 对象")
+        valid_lines.append(line)
+    if not valid_lines:
+        raise CheckpointRejected("会话文件没有有效记录")
+    clean = ("\n".join(valid_lines) + "\n").encode("utf-8")
+    return VerifiedCheckpoint(data=clean, sha256=hashlib.sha256(clean).hexdigest())
+
+
+def write_workspace_file(workspace: Path, parts: Sequence[str], content: bytes) -> None:
+    """逐级 dir_fd + O_NOFOLLOW 往工作区写入文件：中间任意一级不是真目录就删掉重建，
+    目标文件先删再用 O_CREAT | O_EXCL | O_NOFOLLOW 新建，防止 Agent 放软链接诱导 worker 写任意路径。
+    """
+    if not parts or any(not p or p in (".", "..") or "/" in p for p in parts):
+        raise ValueError(f"非法的工作区相对路径：{parts!r}")
+    fds: list[int] = []
+    try:
+        fds.append(os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
+        for dirname in parts[:-1]:
+            parent = fds[-1]
+            try:
+                st = os.lstat(dirname, dir_fd=parent)
+                if not stat.S_ISDIR(st.st_mode):
+                    os.unlink(dirname, dir_fd=parent)  # 软链接或普通文件：unlink 删的是它本身，不碰指向的东西
+                    raise FileNotFoundError
+            except FileNotFoundError:
+                os.mkdir(dirname, 0o755, dir_fd=parent)
+            fds.append(os.open(dirname, _DIR_FLAGS, dir_fd=parent))
+        dir_fd = fds[-1]
+        filename = parts[-1]
+        try:
+            st = os.lstat(filename, dir_fd=dir_fd)
+            if stat.S_ISDIR(st.st_mode):
+                shutil.rmtree(workspace.joinpath(*parts))
+            else:
+                os.unlink(filename, dir_fd=dir_fd)
+        except FileNotFoundError:
+            pass
+        fd = os.open(
+            filename,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o644,
+            dir_fd=dir_fd,
+        )
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
 def write_resume_file(workspace: Path, content: bytes) -> None:
     """写 <workspace>/.rove/resume.json。拷过来的工作区里 .rove 或 resume.json 可能是 Agent 放的软链接，
-    按路径写就是替 Agent 往任意位置写文件，所以和读一样逐级用 dir_fd：
-    .rove 不是真目录就删掉重建，resume.json 先删再用 O_EXCL 新建（O_EXCL + O_CREAT 不跟随软链接）。
+    按路径写就是替 Agent 往任意位置写文件，所以和读一样逐级用 dir_fd。
     """
-    ws_fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        try:
-            st = os.lstat(RESUME_DIR, dir_fd=ws_fd)
-            if not stat.S_ISDIR(st.st_mode):
-                os.unlink(RESUME_DIR, dir_fd=ws_fd)   # 软链接或普通文件：unlink 删的是它本身，不碰指向的东西
-                raise FileNotFoundError
-        except FileNotFoundError:
-            os.mkdir(RESUME_DIR, 0o755, dir_fd=ws_fd)
-        dir_fd = os.open(RESUME_DIR, _DIR_FLAGS, dir_fd=ws_fd)
-        try:
-            try:
-                os.unlink(RESUME_NAME, dir_fd=dir_fd)
-            except FileNotFoundError:
-                pass
-            fd = os.open(RESUME_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                         0o644, dir_fd=dir_fd)
-            with os.fdopen(fd, "wb") as f:
-                f.write(content)
-        finally:
-            os.close(dir_fd)
-    finally:
-        os.close(ws_fd)
+    write_workspace_file(workspace, (RESUME_DIR, RESUME_NAME), content)

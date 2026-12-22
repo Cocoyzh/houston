@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from app.worker.executors.base import ExecutionContext
+from app.worker.executors.pi import PiExecutor
 from app.worker.executors.rove import RoveExecutor
 from app.worker.failures import FailureKind
 from app.worker.sandbox import DockerSandbox
@@ -320,3 +321,34 @@ async def test_test_command_runs_in_container(ws_root, test_image):
     patch = (out / "patch.diff").read_text()
     assert "+    return a + b" in patch and "backdoor.py" in patch
     assert leftover_containers(ctx.task_id) == [], "跑完测试后容器没删"
+
+
+# ---------- PiExecutor 在只读容器 + HOME=/tmp 下启动与事件流 ----------
+
+FAKE_PI_CMD = ["python", "/opt/houston/fake_pi.py"]
+
+
+async def test_pi_runs_in_readonly_container_with_tmp_home(ws_root, test_image):
+    rec = Recorder()
+    ctx = ExecutionContext(task_id=uuid.uuid4(), attempt=1, title="pi-box", prompt="检查沙箱", emit=rec)
+    box = DockerSandbox(test_image, workspace_root=ws_root, prefix=PREFIX)
+    ex = PiExecutor(command=[*FAKE_PI_CMD, "sandbox_probe"], workspace_root=ws_root, kill_grace=1.0, sandbox=box)
+    ws = ws_root / str(ctx.task_id) / str(ctx.attempt)
+
+    result = await asyncio.wait_for(ex.run(ctx), TIMEOUT * 3)
+    assert result.success, result.message
+    probe = json.loads((ws / "sandbox_pi.json").read_text())
+    assert probe["uid"] == 10001
+    assert probe["home"] == "/tmp"
+    assert probe["cwd"] == "/workspace"
+    assert probe["pi_offline"] == "1"
+    assert probe["root_writable"] is False
+    assert probe["tmp_writable"] is True
+    assert probe["models_exists"] is True
+    assert probe["settings_exists"] is True
+    assert probe["prompt"] == "检查沙箱"
+    assert "run_started" in rec.types() and "run_finished" in rec.types()
+    # patch 不含 .houston-env/pi/
+    patch = (ws.with_name(f"{ws.name}.artifacts") / "patch.diff").read_text()
+    assert ".houston-env" not in patch and "sandbox_pi.json" in patch
+    assert leftover_containers(ctx.task_id) == [], "Pi 容器结束后没删"

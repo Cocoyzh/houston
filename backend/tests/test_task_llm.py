@@ -113,4 +113,6 @@ async def test_key_required_only_for_rove_when_configured(anon_client, monkeypat
     monkeypatch.setattr(settings, "llm_key_required", True)
     r = await anon_client.post("/tasks", headers=h, json=TASK)
     assert (r.status_code, r.json()["detail"]) == (422, "LLM key required")
+    r_pi = await anon_client.post("/tasks", headers=h, json=TASK | {"executor_type": "pi"})
+    assert (r_pi.status_code, r_pi.json()["detail"]) == (422, "LLM key required")
     assert (await anon_client.post("/tasks", headers=h, json=TASK | {"executor_type": "mock"})).status_code == 201

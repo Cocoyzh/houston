@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     # 隔离靠的是一次性容器（cap-drop、只读根、资源上限），不靠 Rove 的审批；硬拒绝和越界写入在此模式下仍然生效。
     # 只在 sandbox=docker 时这么配：sandbox=local 跑在宿主机上，应在环境变量里改回 workspace
     rove_command: list[str] = ["rove", "run", "--approval-mode", "full_access"]
+    # PiExecutor：RPC 模式启动，禁用项目 .pi/ 信任、扩展、MCP、技能、模板与主题发现
+    pi_command: list[str] = ["pi", "--mode", "rpc", "-na", "-ne", "--no-mcp", "-ns", "-np", "--no-themes"]
+    # Pi 的默认 thinking effort（配合 models.json 的 reasoning + forceAdaptiveThinking 发 output_config.effort）
+    pi_thinking_level: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] = "high"
     # 必须在 Colima 共享给 VM 的目录下（~/.colima/default/colima.yaml 的 mounts），否则 --mount 报错；
     # 不放仓库里：Agent 写的东西不该出现在源码树中
     workspace_root: Path = Path.home() / "houston-workspaces"
@@ -68,6 +72,9 @@ class Settings(BaseSettings):
     # 仓库来源（S2-D5）：POST /tasks 里 ls-remote 的总超时。请求在等它，越短越好；
     # 但走代理时实测一次 ls-remote 要 20 多秒（2026-11-13，本机），太短会把正常请求误判成 503
     git_resolve_timeout: float = 30.0
+    # 仓库检出上限（防 git bomb）：默认 10 万文件 / 500 MiB，覆盖大型 monorepo，同时挡住百万级 git bomb
+    repo_max_files: int = Field(100_000, ge=1)
+    repo_max_bytes: int = Field(500 << 20, ge=1)
 
     # Redis："有新事件"的通知（S3-D5）和限流计数（S5-D3）。都是丢了也没关系的数据，数据库仍是唯一真相源
     redis_url: str = "redis://localhost:63799/0"

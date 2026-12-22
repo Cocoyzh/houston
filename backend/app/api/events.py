@@ -67,6 +67,36 @@ def _format_event(row) -> str:
     return f"id: {row.seq}\ndata: {data}\n\n"
 
 
+def _format_ephemeral(item: dict) -> str:
+    """不落库的临时流式增量帧：故意不写 id:，浏览器断线重连时 Last-Event-ID 仍停在上一条落库事件的 seq。"""
+    data = json.dumps(
+        {
+            "seq": 0,
+            "ephemeral": True,
+            "type": item["type"],
+            "attempt": item.get("attempt", 0),
+            "delta": item.get("delta", ""),
+        },
+        ensure_ascii=False,
+    )
+    return f"data: {data}\n\n"
+
+
+def _classify_pubsub_msg(msg: dict) -> tuple[bool, dict | None]:
+    """区分门铃通知（"1" → 查库）与临时流式增量（{"ephemeral": true, ...} → 直接转发）。"""
+    raw = msg.get("data")
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    if isinstance(raw, str) and raw.startswith("{"):
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            return True, None
+        if isinstance(doc, dict) and doc.get("ephemeral") is True and isinstance(doc.get("type"), str):
+            return False, doc
+    return True, None
+
+
 async def _poll_once(
     session: AsyncSession, task_id: uuid.UUID, cursor: int
 ) -> tuple[TaskStatus | None, list]:
@@ -127,23 +157,42 @@ class _Doorbell:
             return
         self._pubsub = pubsub
 
-    async def wait(self, timeout: float) -> bool:
-        """最多等 timeout 秒。返回 True 表示被通知叫醒，False 表示超时或处于轮询模式。"""
+    async def wait(self, timeout: float) -> tuple[bool, list[dict]]:
+        """最多等 timeout 秒。返回 (是否需要查库, 期间收到的临时流式增量列表)。"""
         if self._pubsub is None:
             await asyncio.sleep(min(settings.sse_poll_interval, timeout))
-            return False
+            return True, []
         try:
             msg = await self._pubsub.get_message(ignore_subscribe_messages=True, timeout=timeout)
             if msg is None:
-                return False
-            # 醒来后的一次查库会把所有新事件读完：把这期间攒下的通知一起清掉，
-            # 不然 worker 连写 10 条，读者就会醒 10 次，后 9 次都查个空
+                return False, []
+            db_woken = False
+            ephemerals: list[dict] = []
+
+            def consume(m: dict) -> None:
+                nonlocal db_woken
+                is_db, ep = _classify_pubsub_msg(m)
+                if is_db:
+                    db_woken = True
+                elif ep is not None:
+                    # 合并连续同类型的流式增量，减少 SSE 帧数量
+                    if (
+                        ephemerals
+                        and ephemerals[-1]["type"] == ep["type"]
+                        and ephemerals[-1].get("attempt") == ep.get("attempt")
+                        and isinstance(ep.get("delta"), str)
+                    ):
+                        ephemerals[-1]["delta"] = str(ephemerals[-1].get("delta", "")) + ep["delta"]
+                    else:
+                        ephemerals.append(dict(ep))
+
+            consume(msg)
+            # 醒来后把此刻已攒下的通知和增量一起读空
             while (
-                await self._pubsub.get_message(ignore_subscribe_messages=True, timeout=0)
-                is not None
-            ):
-                pass
-            return True
+                nxt := await self._pubsub.get_message(ignore_subscribe_messages=True, timeout=0)
+            ) is not None:
+                consume(nxt)
+            return db_woken, ephemerals
         except (RedisError, OSError) as e:
             logger.warning(
                 "sse subscription lost task_id=%s, fallback to polling: %s: %s",
@@ -151,7 +200,7 @@ class _Doorbell:
             )
             await _close_quietly(self._pubsub)
             self._pubsub = None
-            return False
+            return True, []
 
     async def close(self) -> None:
         if self._pubsub is not None:
@@ -172,6 +221,8 @@ async def _event_stream(
 ) -> AsyncIterator[str]:
     yield f"retry: {settings.sse_retry_ms}\n\n"
     last_write = time.monotonic()
+    last_db_poll = 0.0
+    need_poll = True
     reason = "client_disconnected"  # 客户端断开时 Starlette 取消本生成器，走不到下面的赋值
     doorbell = _Doorbell(task_id)
     try:
@@ -179,35 +230,44 @@ async def _event_stream(
         # 反过来（先查后订）的话，两步之间提交的事件既不在查询结果里，通知也没人收，要等兜底超时
         await doorbell.open()
         while True:
-            # 每轮一个短 session：查完就关，连接还回池子，事务也随之结束。
-            # 睡眠期间不占连接，也不留 idle in transaction（长事务会挡住 VACUUM）
-            async with sessionmaker() as session:
-                task_status, rows = await _poll_once(session, task_id, cursor)
+            if need_poll:
+                # 每轮一个短 session：查完就关，连接还回池子，事务也随之结束。
+                # 睡眠期间不占连接，也不留 idle in transaction（长事务会挡住 VACUUM）
+                async with sessionmaker() as session:
+                    task_status, rows = await _poll_once(session, task_id, cursor)
+                last_db_poll = time.monotonic()
 
-            if task_status is None:
-                reason = "task_deleted"
-                return
+                if task_status is None:
+                    reason = "task_deleted"
+                    return
 
-            for row in rows:
-                yield _format_event(row)
-                cursor = row.seq
-            if rows:
-                last_write = time.monotonic()
+                for row in rows:
+                    yield _format_event(row)
+                    cursor = row.seq
+                if rows:
+                    last_write = time.monotonic()
 
-            if len(rows) == settings.sse_batch_size:
-                continue  # 还有积压：不睡眠也不结束，立刻读下一批
+                if len(rows) == settings.sse_batch_size:
+                    continue  # 还有积压：不睡眠也不结束，立刻读下一批
 
-            if task_status in TERMINAL:
-                reason = f"task_{task_status.value}"
-                return
+                if task_status in TERMINAL:
+                    reason = f"task_{task_status.value}"
+                    return
 
-            if time.monotonic() - last_write >= settings.sse_heartbeat_interval:
+            now = time.monotonic()
+            if now - last_write >= settings.sse_heartbeat_interval:
                 yield ": ping\n\n"
-                last_write = time.monotonic()
+                last_write = now
 
-            # 原来是 sleep(sse_poll_interval)。等通知的上限不能超过离下一次心跳的时间，否则心跳会迟到
-            until_heartbeat = settings.sse_heartbeat_interval - (time.monotonic() - last_write)
-            await doorbell.wait(max(0.0, min(settings.sse_notify_timeout, until_heartbeat)))
+            # 原来是 sleep(sse_poll_interval)。等通知的上限不能超过离下一次心跳或兜底查库的时间
+            until_heartbeat = settings.sse_heartbeat_interval - (now - last_write)
+            until_poll = settings.sse_notify_timeout - (now - last_db_poll)
+            db_woken, ephemerals = await doorbell.wait(max(0.0, min(until_poll, until_heartbeat)))
+            for ep in ephemerals:
+                yield _format_ephemeral(ep)
+                last_write = time.monotonic()
+            # 只有收到门铃或到达兜底超时才查库：纯流式增量期间零数据库查询
+            need_poll = db_woken or (time.monotonic() - last_db_poll >= settings.sse_notify_timeout)
     finally:
         await doorbell.close()
         logger.info("sse closed task_id=%s cursor=%s reason=%s", task_id, cursor, reason)

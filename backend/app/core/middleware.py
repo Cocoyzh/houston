@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import Request, Response
 
-from app.core.logging import request_id_var
+from app.core.logging import is_healthy_probe, request_id_var
 
 logger = logging.getLogger("app.middleware")
 
@@ -31,12 +31,13 @@ async def request_context_middleware(
         # 4. 【出门打卡】计算耗时并打印访问日志
         # ⚠️ 注意：必须在 reset(token) 之前打日志，否则这行日志自己的 req_id 会变回 "-"！
         elapsed_ms = (time.perf_counter() - start) * 1000
-        logger.info(
-            "%s %s -> %s (%.1fms)",
-            request.method,
-            request.url.path,
-            status_code,
-            elapsed_ms,
-        )
+        if not is_healthy_probe(request.url.path, status_code):
+            logger.info(
+                "%s %s -> %s (%.1fms)",
+                request.method,
+                request.url.path,
+                status_code,
+                elapsed_ms,
+            )
         # 5. 【回收工牌】无论正常返回还是抛异常，都还原上下文变量
         request_id_var.reset(token)

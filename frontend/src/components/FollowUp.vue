@@ -72,9 +72,9 @@ async function send() {
   }
 }
 const placeholder = computed(() => {
-  if (archived.value) return t('任务已归档，不能再继续对话')
-  if (running.value) return t('Agent 正在第 {n} 轮工作，这一轮结束后可以接着说', { n: props.task.turn })
-  return t('接着说，比如：再补一个边界情况的测试')
+  if (archived.value) return t('已归档')
+  if (running.value) return t('第 {n} 轮执行中…', { n: props.task.turn })
+  return t('继续对话…')
 })
 </script>
 
@@ -84,27 +84,27 @@ const placeholder = computed(() => {
       <textarea ref="box" v-model="text" rows="1" :disabled="running || archived" :placeholder="placeholder" :aria-label="t('接着说')"
         @input="grow" @keydown.enter.meta.prevent="send" @keydown.enter.ctrl.prevent="send" />
       <div class="cbar">
-        <span class="chip locked" :title="t('仓库和分支在会话里固定：工作区就是基于它们建的')"><Icon name="lock" />
+        <span class="chip locked" :title="t('会话内不可更改')"><Icon name="lock" />
           <span>{{ task.repo_url ? repoName(task.repo_url) : t('无仓库') }}</span><span v-if="task.repo_url" class="mono">{{ task.ref || t('默认分支') }}</span>
         </span>
         <template v-if="running || archived">
-          <span class="chip locked"><Icon name="model" /><span>Rove<template v-if="task.llm_model"> · {{ task.llm_model }}</template></span></span>
+          <span class="chip locked"><Icon name="model" /><span>{{ task.executor_type === 'pi' ? 'Pi' : 'Rove' }}<template v-if="task.llm_model"> · {{ task.llm_model }}</template></span></span>
         </template>
         <template v-else>
-          <ModelPicker v-model:key-id="keyId" v-model:model="shownModel" up />
+          <ModelPicker :readonly-agent="task.executor_type" v-model:key-id="keyId" v-model:model="shownModel" up />
           <Popover v-model="testOpen" up :width="320">
             <template #trigger>
-              <button type="button" class="chip" :title="t('测试命令：默认沿用上一轮')" @click="testOpen = !testOpen">
+              <button type="button" class="chip" :title="t('测试命令')" @click="testOpen = !testOpen">
                 <Icon name="term" /><span :class="{ mono: testCmd }">{{ testCmd || t('不跑测试') }}</span>
               </button>
             </template>
-            <label class="test">{{ t('这一轮的测试命令') }}
-              <input v-model="testCmd" class="input mono" spellcheck="false" :placeholder="t('留空表示这一轮不跑测试')" @keydown.enter.prevent="testOpen = false" />
+            <label class="test">{{ t('测试命令') }}
+              <input v-model="testCmd" class="input mono" spellcheck="false" :placeholder="t('留空不跑测试')" @keydown.enter.prevent="testOpen = false" />
             </label>
           </Popover>
         </template>
         <span class="spacer" />
-        <span class="hint">{{ running ? t('关掉页面也会继续') : archived ? '' : t('⌘ Enter 发送') }}</span>
+        <span v-if="!running && !archived" class="hint">{{ t('⌘ Enter 发送') }}</span>
         <button v-if="archived" type="button" class="btn small" @click="emit('unarchive')">{{ t('取消归档') }}</button>
         <button v-else-if="running" type="button" class="send stop" :disabled="task.cancel_requested" :title="t('停止这一轮')" :aria-label="t('停止这一轮')" @click="emit('stop')"><svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor"><rect x="1" y="1" width="10" height="10" rx="1" /></svg></button>
         <button v-else class="send" :disabled="busy || !text.trim()" :title="t('发送')" :aria-label="t('发送')"><Icon name="up" /></button>

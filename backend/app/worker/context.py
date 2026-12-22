@@ -16,7 +16,7 @@ from app.models.task_turn import TaskTurn
 from app.services.checkpoints import Checkpoint, latest_checkpoint, save_checkpoint
 from app.services.events import FencedOut, append_event
 from app.services.llm_access import LlmAccess, new_token, store_token
-from app.services.notify import notify_task
+from app.services.notify import notify_task, publish_stream
 from app.services.usage import UsageTotals, record_usage
 from app.worker.db_retry import run_db
 
@@ -40,6 +40,15 @@ def emit_factory(task_id: uuid.UUID, attempt: int, give_up=None):
         await notify_task(task_id)  # commit 之后才发：读者被叫醒时一定看得到这条
 
     return emit
+
+
+def stream_delta_factory(task_id: uuid.UUID, attempt: int):
+    """生成临时流式增量闭包（不落库，经 Redis 推给当前在线的 SSE 前端）。"""
+
+    async def stream_delta(event_type: str, delta: str) -> None:
+        await publish_stream(task_id, attempt, event_type, delta)
+
+    return stream_delta
 
 
 def checkpoint_factory(task_id: uuid.UUID, attempt: int):

@@ -17,10 +17,18 @@ from app.core.tracing import context_from, tracer
 from app.db.session import SessionLocal
 from app.models.task import Task
 from app.services.events import FencedOut
-from app.worker.context import checkpoint_factory, emit_factory, issue_llm_access, load_turn_prompt, usage_factory
+from app.worker.context import (
+    checkpoint_factory,
+    emit_factory,
+    issue_llm_access,
+    load_turn_prompt,
+    stream_delta_factory,
+    usage_factory,
+)
 from app.worker.db_retry import DbGaveUp, run_db
 from app.worker.executors.base import ExecutionContext, Executor
 from app.worker.executors.mock import MockExecutor
+from app.worker.executors.pi import PiExecutor
 from app.worker.executors.rove import RoveExecutor
 from app.worker.failures import Failure, FailureKind, classify_exception
 from app.worker.heartbeat import run_heartbeat
@@ -139,6 +147,7 @@ async def run_and_record(executor: Executor, task: Task, worker_id: str, lease_l
         title=task.title,
         prompt=task.prompt,
         emit=emit_factory(task.id, task.attempt),  # 赛跑里用：不自己放弃
+        stream_delta=stream_delta_factory(task.id, task.attempt),
         test_command=task.test_command,
         repo_url=task.repo_url,
         commit_sha=task.commit_sha,
@@ -251,6 +260,14 @@ EXECUTORS: dict[str, Executor] = {
     MockExecutor.name: MockExecutor(),
     RoveExecutor.name: RoveExecutor(
         settings.rove_command,
+        settings.workspace_root,
+        settings.rove_kill_grace,
+        sandbox=SANDBOX,
+        artifact_max_bytes=settings.artifact_max_bytes,
+        test_timeout=settings.test_timeout,
+    ),
+    PiExecutor.name: PiExecutor(
+        settings.pi_command,
         settings.workspace_root,
         settings.rove_kill_grace,
         sandbox=SANDBOX,

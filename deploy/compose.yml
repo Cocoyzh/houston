@@ -6,6 +6,15 @@ x-logging: &logging
   driver: json-file
   options: {max-size: "10m", max-file: "3"}  # 默认不限大小，会写满磁盘
 
+# 启动时查得勤（web 等 api 就绪，up.sh 等全部就绪），第一次成功后就降到 30 秒一次：每次检查都是一个真请求。
+# start_period 内的失败不计入 retries。代价：运行中坏了，约 90 秒后才标成 unhealthy（compose 也只是标记，不会重启它）
+x-http-healthcheck: &http-healthcheck
+  interval: 30s
+  timeout: 4s
+  retries: 3
+  start_period: 60s
+  start_interval: 2s
+
 x-backend: &backend
   image: houston-backend:local
   restart: unless-stopped
@@ -79,10 +88,8 @@ services:
     volumes:
       - ${WORKSPACE_ROOT}:${WORKSPACE_ROOT}:ro  # 只读：api 只下载产物，不写
     healthcheck:
+      <<: *http-healthcheck
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-      interval: 2s
-      timeout: 4s
-      retries: 30
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -98,10 +105,8 @@ services:
       <<: *backend-env
       LLM_KEY_SECRET: ${LLM_KEY_SECRET}
     healthcheck:
+      <<: *http-healthcheck
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-      interval: 2s
-      timeout: 4s
-      retries: 30
     stop_grace_period: 30s  # 等正在进行的调用收尾，把用量记上
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -115,6 +120,8 @@ services:
       SANDBOX_PREFIX: houston-stack  # 和开发环境的沙箱区分开，down.sh 按它清理
       SANDBOX_PROXY_CONTAINER: houston-proxy  # 选了 key 的任务：沙箱只连得到它；其余任务完全断网
       ROVE_COMMAND: ${ROVE_COMMAND}
+      # 要小于 WORKER_REPLICAS，否则一个人就能占满所有 worker。加了 worker 再一起调大
+      MAX_RUNNING_PER_USER: ${MAX_RUNNING_PER_USER:-1}
     # 已知风险：能访问 docker.sock 约等于宿主机 root。只给 worker，绝不给沙箱
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -137,10 +144,8 @@ services:
     depends_on:
       api: {condition: service_healthy}
     healthcheck:
+      <<: *http-healthcheck
       test: ["CMD", "wget", "-qO/dev/null", "http://127.0.0.1/api/health"]
-      interval: 2s
-      timeout: 4s
-      retries: 30
     restart: unless-stopped
     logging: *logging
 

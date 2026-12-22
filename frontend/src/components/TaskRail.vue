@@ -7,7 +7,7 @@ import { api, NO_REPO, TERMINAL, type RepoFilter, type Task } from '../api'
 import { ago, errText, full, repoName, statusLabel } from '../format'
 import { t } from '../i18n'
 import { prefs, unread } from '../prefs'
-import { focusComposer, loadRepos, railRefresh, repoFilter, repos, taskCache, user } from '../store'
+import { focusComposer, loadRepos, railRefresh, repoFilter, repos, taskCache, toast, user } from '../store'
 import Brand from './Brand.vue'
 import Icon from './Icon.vue'
 
@@ -158,11 +158,53 @@ async function newTask() {
   await nextTick()
   focusComposer.value++
 }
+
+// 侧栏行内重命名
+const renamingId = ref<string | null>(null)
+const renameDraft = ref('')
+const renameInput = ref<HTMLInputElement[] | null>(null)
+let savingRename = false
+
+async function startRename(task: Task) {
+  renamingId.value = task.id
+  renameDraft.value = task.title
+  await nextTick()
+  const el = Array.isArray(renameInput.value) ? renameInput.value[0] : (renameInput.value as HTMLInputElement | null)
+  el?.focus()
+  el?.select()
+}
+function cancelRename() {
+  renamingId.value = null
+}
+async function commitRename(task: Task) {
+  if (renamingId.value !== task.id || savingRename) return
+  const next = renameDraft.value.trim()
+  if (!next || next === task.title) {
+    renamingId.value = null
+    return
+  }
+  savingRename = true
+  try {
+    const updated = await api.updateTask(task.id, { title: next })
+    taskCache.set(updated.id, updated)
+    tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x))
+    renamingId.value = null
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    savingRename = false
+  }
+}
 </script>
 
 <template>
   <div class="rail">
-    <header><RouterLink to="/" :aria-label="t('Houston 首页')"><Brand /></RouterLink></header>
+    <header>
+      <RouterLink to="/" :aria-label="t('Houston 首页')"><Brand /></RouterLink>
+      <button type="button" class="collapse-btn" :title="t('收起侧栏（⌘B）')" :aria-label="t('收起侧栏')" @click="prefs.sideCollapsed = true">
+        <Icon name="sidebar" />
+      </button>
+    </header>
     <button class="btn wide" :title="t('快捷键 C')" @click="newTask"><span><Icon name="plus" />{{ t('新建任务') }}</span><kbd>C</kbd></button>
     <div class="filters">
       <input v-model="query" class="input" type="search" :placeholder="t('搜索任务标题')" :aria-label="t('搜索任务标题')" />
@@ -179,9 +221,14 @@ async function newTask() {
         <RouterLink v-for="task in g.items" :key="task.id" :to="`/tasks/${task.id}`"
           :class="['row', { on: route.params.id === task.id, unread: g.key === 'wait' }]" :aria-current="route.params.id === task.id ? 'page' : undefined">
           <span class="top">
-            <span class="t">{{ task.title }}</span>
-            <span v-if="g.key === 'wait'" class="dot" :title="t('有新结果，还没看')" />
-            <span :class="['lamp', LAMP[task.status]]" :title="statusLabel(task.status)" />
+            <input v-if="renamingId === task.id" ref="renameInput" v-model="renameDraft" class="rename-in" maxlength="200" :aria-label="t('重命名')"
+              @click.prevent.stop @keydown.enter.prevent="commitRename(task)" @keydown.esc.prevent="cancelRename" @blur="commitRename(task)" />
+            <template v-else>
+              <span class="t" :title="task.title">{{ task.title }}</span>
+              <button type="button" class="edit-btn" :title="t('重命名')" :aria-label="t('重命名')" @click.prevent.stop="startRename(task)"><Icon name="edit" /></button>
+              <span v-if="g.key === 'wait'" class="dot" :title="t('有新结果，还没看')" />
+              <span :class="['lamp', LAMP[task.status]]" :title="statusLabel(task.status)" />
+            </template>
           </span>
           <span class="sub" :title="full(task.finished_at ?? task.created_at)"><span v-for="(p, i) in sub(task)" :key="i" :class="{ bad: i === (task.turn > 1 ? 1 : 0) && (task.status === 'failed' || task.status === 'dead') }">{{ p }}</span></span>
         </RouterLink>
@@ -199,15 +246,17 @@ async function newTask() {
 
 <style scoped>
 .rail { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-header { padding: 16px 16px 10px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 12px 10px 16px; }
 header a:hover { text-decoration: none; }
+.collapse-btn { width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg-2); display: grid; place-items: center; cursor: pointer; flex: none; transition: background .12s, color .12s; }
+.collapse-btn:hover { background: var(--hover); color: var(--fg); }
 .wide { margin: 2px 12px 10px; justify-content: space-between; background: var(--bg); }
 .wide:hover:not(:disabled) { background: var(--surface); }
 .wide > span { display: inline-flex; align-items: center; gap: 8px; }
 kbd { font: 11px/16px var(--mono); color: var(--muted); }
-.filters { display: flex; gap: 6px; padding: 0 12px 6px; }
-.filters .input { height: 32px; padding: 0 10px; font-size: 13px; background: var(--side-2); }
-.filters select { flex: 0 0 100px; cursor: pointer; text-overflow: ellipsis; }
+.filters { display: flex; gap: 6px; padding: 0 12px 6px; min-width: 0; }
+.filters .input { min-width: 0; height: 32px; padding: 0 10px; font-size: 13px; background: var(--side-2); }
+.filters select { flex: 0 1 100px; min-width: 68px; cursor: pointer; text-overflow: ellipsis; }
 option { background: var(--bg); color: var(--fg); }
 .list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; transition: opacity .12s; }
 .list.switching { opacity: .5; }
@@ -217,8 +266,13 @@ a.row:hover { background: var(--hover); text-decoration: none; }
 a.row:focus-visible { outline-offset: -3px; }
 /* 选中的任务和右边的内容区同色，向右伸出去和它连在一起 */
 a.row.on { background: var(--bg); border-radius: var(--r-md) 0 0 var(--r-md); margin-right: -8px; }
-.top { display: flex; align-items: center; gap: 8px; }
+.top { display: flex; align-items: center; gap: 6px; }
 .t { flex: 1; min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit-btn { display: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); place-items: center; cursor: pointer; flex: none; }
+.edit-btn .icon { width: 13px; height: 13px; }
+.row:hover .edit-btn, .edit-btn:focus-visible { display: grid; }
+.edit-btn:hover { background: var(--hover); color: var(--fg); }
+.rename-in { flex: 1; min-width: 0; height: 22px; padding: 0 5px; border: 0; border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: 600 13px/22px var(--sans); box-shadow: 0 0 0 1.5px var(--fg-2); outline: 0; }
 .unread .t, .on .t { font-weight: 700; }
 .dot { width: 6px; height: 6px; flex: none; background: var(--fg); }
 .sub { display: flex; gap: 10px; min-width: 0; margin-top: 1px; overflow: hidden; font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; }
@@ -231,5 +285,5 @@ footer { padding: 8px 12px 14px; display: grid; gap: 2px; }
 .foot:hover { background: var(--hover); color: var(--fg); text-decoration: none; }
 .foot.on { background: var(--bg); color: var(--fg); font-weight: 700; }
 .small { font-size: 12px; font-weight: 400; }
-@media (max-width: 760px) { .list { overflow: visible; } .row { padding: 11px 12px; } .filters .input { height: 40px; font-size: 16px; } }
+@media (max-width: 760px) { .collapse-btn { display: none; } .list { overflow: visible; } .row { padding: 11px 12px; } .filters .input { height: 40px; font-size: 16px; } }
 </style>

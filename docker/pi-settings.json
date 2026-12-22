@@ -1,0 +1,14 @@
+{
+  "quietStartup": true,
+  "enableAnalytics": false,
+  "defaultThinkingLevel": "high",
+  "compaction": {
+    "enabled": true
+  },
+  "retry": {
+    "enabled": true,
+    "maxRetries": 3,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000
+  }
+}

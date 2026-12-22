@@ -4,9 +4,20 @@ import { reactive, ref, watch } from 'vue'
 
 export type Theme = 'system' | 'light' | 'dark'
 const P = 'houston.prefs'
-interface Prefs { theme: Theme; notify: boolean; keyId: string; model: string }
+interface Prefs { theme: Theme; notify: boolean; keyId: string; model: string; sideWidth: number; sideCollapsed: boolean; panelWidth: number }
 const saved: Partial<Prefs> = JSON.parse(localStorage.getItem(P) ?? '{}')
-export const prefs = reactive<Prefs>({ theme: 'system', notify: false, keyId: '', model: '', ...saved })
+const clamp = (v: unknown, min: number, max: number, fallback: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback
+export const prefs = reactive<Prefs>({
+  theme: 'system',
+  notify: false,
+  keyId: '',
+  model: '',
+  ...saved,
+  sideWidth: clamp(saved.sideWidth, 180, 560, 264),
+  sideCollapsed: saved.sideCollapsed === true,
+  panelWidth: clamp(saved.panelWidth, 340, 1100, 520),
+})
 watch(prefs, () => localStorage.setItem(P, JSON.stringify(prefs)), { deep: true })
 
 // 主题：最终落到 <html data-theme="light|dark">，CSS 只认这一个属性。index.html 里有一段同样的逻辑，避免首屏闪一下

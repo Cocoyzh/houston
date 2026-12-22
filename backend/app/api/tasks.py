@@ -18,7 +18,7 @@ from app.models.llm_key import LlmKey
 from app.models.task import ExecutorType, Task, TaskStatus
 from app.models.task_turn import TaskTurn
 from app.models.user import User
-from app.schemas.task import TaskCreate, TaskPage, TaskRead, TurnCreate, TurnRead
+from app.schemas.task import TaskCreate, TaskPage, TaskRead, TaskUpdate, TurnCreate, TurnRead
 from app.schemas.usage import TaskUsageRead
 from app.services.git import GitUnavailable, RefNotFound, resolve_ref
 from app.services.artifacts import ARTIFACT_FILES, ArtifactName, artifact_path
@@ -99,7 +99,7 @@ async def create_task(
         if key is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="LLM key not found")
         llm = {"llm_key_id": key.id, "llm_model": data.llm_model or key.model, "llm_fast_model": key.fast_model}
-    elif settings.llm_key_required and data.executor_type is ExecutorType.ROVE:
+    elif settings.llm_key_required and data.executor_type in (ExecutorType.ROVE, ExecutorType.PI):
         # 现在就说，不要等排队、启动沙箱之后才失败
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="LLM key required")
 
@@ -259,6 +259,27 @@ async def get_task(
 ):
     """根据 ID 查询任务详情"""
     return await _get_owned_task(session, task_id, user)
+
+
+@router.patch("/{task_id}", response_model=TaskRead)
+async def update_task(
+    task_id: uuid.UUID,
+    data: TaskUpdate,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_session),
+):
+    """重命名会话标题。只改 title，不触碰状态机和工作区，任何状态（含运行中、已归档）都可以改。"""
+    stmt = (
+        update(Task)
+        .where(Task.id == task_id, Task.user_id == user.id)
+        .values(title=data.title)
+        .returning(Task)
+    )
+    task = (await session.execute(stmt)).scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    await session.commit()
+    return task
 
 
 @router.get("/{task_id}/usage", response_model=list[TaskUsageRead])

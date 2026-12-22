@@ -15,7 +15,6 @@ const lamp = (s: string) => LAMP[s] ?? ''
   <div class="scroll">
     <div class="new">
       <h1>{{ t('要做什么？') }}</h1>
-      <p class="lead">{{ t('选好仓库，写下需求。Houston 在隔离的沙箱里写代码、跑测试；worker 挂了会从检查点接着做，关掉页面也不会停。') }}</p>
       <Composer :repo="repoFilter.startsWith('https://') ? repoFilter : null" />
       <template v-if="recent.length">
         <h2>{{ t('最近的任务') }}</h2>

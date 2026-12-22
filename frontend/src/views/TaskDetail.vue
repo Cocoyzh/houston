@@ -14,7 +14,7 @@ import Track from '../components/Track.vue'
 import { duration, errText, repoName, short, statusLabel } from '../format'
 import { t } from '../i18n'
 import { parseDiff } from '../parse'
-import { markSeen } from '../prefs'
+import { markSeen, prefs } from '../prefs'
 import { ask, copy, draft, eventCache, focusComposer, railRefresh, taskCache, toast } from '../store'
 
 const props = defineProps<{ id: string }>()
@@ -145,7 +145,7 @@ async function setArchived(yes: boolean) {
     task.value = yes ? await api.archiveTask(props.id) : await api.unarchiveTask(props.id)
     taskCache.set(props.id, task.value)
     railRefresh.value++
-    toast(yes ? t('已归档。在侧栏的"已归档"里能找到') : t('已取消归档'))
+    toast(yes ? t('已归档') : t('已取消归档'))
   } catch (e) {
     toast(errText(e), true)
   }
@@ -165,6 +165,80 @@ async function remove() {
   } catch (e) {
     toast(errText(e), true)
   }
+}
+
+// ---- 标题重命名 ----
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
+const savingTitle = ref(false)
+
+async function startRename() {
+  if (!task.value) return
+  moreOpen.value = false
+  titleDraft.value = task.value.title
+  editingTitle.value = true
+  await nextTick()
+  titleInput.value?.focus()
+  titleInput.value?.select()
+}
+function cancelRename() {
+  editingTitle.value = false
+}
+async function saveRename() {
+  if (!editingTitle.value || savingTitle.value || !task.value) return
+  const next = titleDraft.value.trim()
+  if (!next || next === task.value.title) {
+    editingTitle.value = false
+    return
+  }
+  savingTitle.value = true
+  try {
+    const updated = await api.updateTask(props.id, { title: next })
+    task.value = updated
+    taskCache.set(props.id, updated)
+    railRefresh.value++
+    editingTitle.value = false
+  } catch (e) {
+    toast(errText(e), true)
+  } finally {
+    savingTitle.value = false
+  }
+}
+// 侧栏改名时同步当前详情页标题
+watch(() => taskCache.get(props.id)?.title, (t0) => {
+  if (t0 && task.value && task.value.title !== t0) task.value = { ...task.value, title: t0 }
+})
+
+// ---- 右侧面板拖拽调宽 ----
+const resizingPanel = ref(false)
+let panelStartX = 0
+let panelStartW = 520
+function onPanelResize(e: PointerEvent) {
+  const max = Math.min(1100, Math.max(420, Math.round(window.innerWidth * 0.7)))
+  prefs.panelWidth = Math.min(max, Math.max(340, Math.round(panelStartW + (panelStartX - e.clientX))))
+}
+function stopPanelResize() {
+  if (!resizingPanel.value) return
+  resizingPanel.value = false
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+  window.removeEventListener('pointermove', onPanelResize)
+  window.removeEventListener('pointerup', stopPanelResize)
+  window.removeEventListener('pointercancel', stopPanelResize)
+}
+function startPanelResize(e: PointerEvent) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  try { (e.currentTarget as HTMLElement | null)?.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+  resizingPanel.value = true
+  panelStartX = e.clientX
+  panelStartW = prefs.panelWidth
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', onPanelResize)
+  window.addEventListener('pointerup', stopPanelResize)
+  window.addEventListener('pointercancel', stopPanelResize)
 }
 
 function onSent(tk: Task) {
@@ -197,14 +271,34 @@ async function jump(seq: number) {
   void row.offsetWidth // 重新触发动画
   row.classList.add('flash')
 }
+async function jumpTurn(turn: number) {
+  await nextTick()
+  const row = chatBox.value?.querySelector<HTMLElement>(`[data-turn="${turn}"]`)
+  if (!row) return
+  row.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  row.classList.remove('flash')
+  void row.offsetWidth
+  row.classList.add('flash')
+}
 
 // ---- 事件流 ----
 // 这些事件意味着任务行可能变了（状态 / cancel_requested / turn），收到就重新拉一次任务
 const STATUS_CHANGING = new Set(['start', 'cancel_requested', 'done', 'error', 'cancelled', 'stale_write_rejected', 'lease_expired', 'dead', 'turn_started'])
+const STREAM_CLEARING = new Set(['assistant_text', 'tool_call', 'run_finished', 'done', 'error', 'cancelled', 'turn_started', 'start'])
 let es: EventSource | null = null
 let lastSeq = events.value.at(-1)?.seq ?? 0
 let queue: TaskEvent[] = []
 let flushTimer: number | undefined
+// 临时流式增量（不落库、不进 eventCache）：收到最终 assistant_text 或终态时清空
+const liveText = ref('')
+const liveThinking = ref('')
+const liveThinkingChars = ref(0)
+const THINKING_BUF_MAX = 24_000
+function clearLiveStream() {
+  liveText.value = ''
+  liveThinking.value = ''
+  liveThinkingChars.value = 0
+}
 
 // 对话跟随最新消息；用户往上翻就停，按"回到最新"再继续
 const chatBox = ref<HTMLElement | null>(null)
@@ -218,7 +312,22 @@ function onChatScroll() {
 }
 
 function onEvent(ev: MessageEvent<string>) {
-  const e = JSON.parse(ev.data) as TaskEvent
+  const raw = JSON.parse(ev.data) as TaskEvent & { ephemeral?: boolean; delta?: string }
+  if (raw.ephemeral) {
+    if (raw.type === 'assistant_delta' && typeof raw.delta === 'string') {
+      liveThinking.value = ''
+      liveThinkingChars.value = 0
+      liveText.value += raw.delta
+      if (atBottom.value) nextTick(toBottom)
+    } else if (raw.type === 'thinking_delta' && typeof raw.delta === 'string') {
+      liveThinkingChars.value += raw.delta.length
+      const next = liveThinking.value + raw.delta
+      liveThinking.value = next.length > THINKING_BUF_MAX ? next.slice(-THINKING_BUF_MAX) : next
+      if (atBottom.value) nextTick(toBottom)
+    }
+    return
+  }
+  const e = raw as TaskEvent
   // 防御：续传按 seq > Last-Event-ID 发，正常不会重复；万一重复也不重复显示
   if (e.seq <= lastSeq) return
   lastSeq = e.seq
@@ -232,6 +341,7 @@ function onEvent(ev: MessageEvent<string>) {
 // 打开旧任务时几十条事件会连着到。攒 40 毫秒一起画，内容一次出现，不会一条条往下蹦
 function flush() {
   flushTimer = undefined
+  if (queue.some((e) => STREAM_CLEARING.has(e.type))) clearLiveStream()
   events.value.push(...queue)
   queue = []
   eventCache.set(props.id, [...events.value])
@@ -268,6 +378,7 @@ function connect() {
     await refreshTask()
     if (disposed) return
     if (isTerminal.value) {
+      clearLiveStream()
       conn.value = 'closed'
       return
     }
@@ -286,6 +397,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   disposed = true
+  stopPanelResize()
   clearTimeout(retryTimer)
   clearInterval(ticker)
   clearTimeout(flushTimer)
@@ -296,31 +408,33 @@ onUnmounted(() => {
 const LAMP: Record<string, string> = { running: 'run', succeeded: 'ok', failed: 'err', dead: 'err' }
 const checkpoints = computed(() => events.value.filter((e) => e.type === 'checkpoint').length)
 const attempts = computed(() => new Set(events.value.filter((e) => e.type === 'start').map((e) => e.attempt)).size)
-const lastRound = computed(() => rounds.value.at(-1))
 const patchUrl = computed(() => api.artifactUrl(props.id, 'patch'))
 const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${location.origin}${patchUrl.value}' | git apply`)
 </script>
 
 <template>
-  <div :class="['detail', { open: panel }]">
+  <div :class="['detail', { open: panel }]" :style="{ '--panel-w': `${prefs.panelWidth}px` }">
     <div class="main">
       <header v-if="task">
         <RouterLink to="/" class="btn ghost mobile-back" :aria-label="t('返回任务列表')"><Icon name="back" /></RouterLink>
         <div class="head-l">
-          <h1 :title="task.title">{{ task.title }}</h1>
+          <input v-if="editingTitle" ref="titleInput" v-model="titleDraft" class="title-edit" maxlength="200" :aria-label="t('重命名')"
+            @keydown.enter.prevent="saveRename" @keydown.esc.prevent="cancelRename" @blur="saveRename" />
+          <h1 v-else :title="task.title" @dblclick="startRename">{{ task.title }}</h1>
           <div class="meta">
             <span class="st"><span :class="['lamp', LAMP[task.status]]" />{{ task.cancel_requested && running ? t('正在停止') : statusLabel(task.status) }}</span>
             <span v-if="task.turn > 1">{{ t('第 {n} 轮', { n: task.turn }) }}</span>
             <span>{{ elapsed }}</span>
             <a v-if="task.repo_url" :href="task.repo_url" target="_blank" rel="noopener noreferrer">{{ repoName(task.repo_url) }}<span v-if="task.ref" class="mono"> {{ task.ref }}</span></a>
             <span v-if="task.archived_at">{{ t('已归档') }}</span>
-            <span v-if="loadError || (conn === 'reconnecting' && running)" class="offline" role="status">{{ loadError || t('连接断开，正在重连。任务不受影响。') }}</span>
+            <span v-if="loadError || (conn === 'reconnecting' && running)" class="offline" role="status">{{ loadError || t('连接断开，正在重连') }}</span>
           </div>
         </div>
         <div class="head-r">
           <button :class="['btn small', { on: panel === 'diff' }]" :aria-pressed="panel === 'diff'" @click="togglePanel('diff')"><Icon name="panel" />{{ t('改动') }}</button>
           <Popover v-model="moreOpen" :width="200" class="more">
             <template #trigger><button class="btn small ghost" :aria-label="t('更多操作')" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Icon name="more" /></button></template>
+            <button class="mi" @click="startRename">{{ t('重命名') }}</button>
             <button class="mi" @click="togglePanel('runs'); moreOpen = false">{{ t('运行记录') }}</button>
             <button class="mi" @click="again">{{ t('修改后重跑') }}</button>
             <button class="mi" @click="copy(task.id, t('已复制任务 ID')); moreOpen = false">{{ t('复制任务 ID') }} <span class="mono muted">{{ short(task.id) }}</span></button>
@@ -335,7 +449,7 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
       <p v-else-if="loadError" class="empty pad">{{ loadError }}</p>
 
       <div v-if="task" class="trackbar">
-        <Track :events="events" :from="task.created_at" :to="task.finished_at" :now="now" @jump="jump" />
+        <Track :events="events" :from="task.created_at" :to="task.finished_at" :now="now" @jump="jump" @jump-turn="jumpTurn" />
         <div class="sum">
           <span>{{ t('{n} 次执行', { n: attempts }) }}</span>
           <span>{{ t('{n} 个检查点', { n: checkpoints }) }}</span>
@@ -345,14 +459,21 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
 
       <div v-if="task" ref="chatBox" class="scroll" @scroll.passive="onChatScroll">
         <div class="col">
-          <section v-for="(r, i) in rounds" :key="r.n" class="round">
+          <section v-for="(r, i) in rounds" :key="r.n" :data-turn="r.n" class="round">
             <div class="label">
               <span>{{ t('你') }}</span><span v-if="rounds.length > 1">{{ t('第 {n} 轮', { n: r.n }) }}</span>
               <span v-if="r.model" class="mono">{{ r.model }}</span><span v-if="gapText(i)">{{ gapText(i) }}</span>
             </div>
             <div class="user">{{ r.prompt }}</div>
-            <Conversation class="agent" :events="r.events" :live="i === rounds.length - 1 && task.status === 'running'" />
-            <p v-if="i === rounds.length - 1 && task.status === 'pending'" class="wait">{{ t('排队中，有空闲的 worker 就会开始。') }}</p>
+            <Conversation
+              class="agent"
+              :events="r.events"
+              :live="i === rounds.length - 1 && task.status === 'running'"
+              :streaming="i === rounds.length - 1 && task.status === 'running' ? liveText : ''"
+              :thinking="i === rounds.length - 1 && task.status === 'running' ? liveThinking : ''"
+              :thinking-chars="i === rounds.length - 1 && task.status === 'running' ? liveThinkingChars : 0"
+            />
+            <p v-if="i === rounds.length - 1 && task.status === 'pending'" class="wait">{{ t('排队中…') }}</p>
           </section>
 
           <!-- 这一轮结束后的下一步：去看结果 -->
@@ -370,12 +491,11 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
             <div class="r-acts">
               <button class="btn small primary" @click="router.replace({ query: { ...route.query, panel: 'diff', scope: task.turn > 1 ? String(task.turn) : undefined } })">{{ result.files ? t('审查改动') : t('查看测试输出') }}</button>
               <template v-if="result.files">
-                <button class="btn small" :title="applyCmd" @click="copy(applyCmd, t('已复制。先在终端里设置 HOUSTON_API_KEY'))">{{ t('复制 git apply') }}</button>
+                <button class="btn small" :title="applyCmd" @click="copy(applyCmd, t('已复制'))">{{ t('复制 git apply') }}</button>
                 <a class="btn small" :href="patchUrl" :download="`houston-${short(id)}.patch`">{{ t('下载补丁') }}</a>
               </template>
             </div>
           </section>
-          <p v-if="isTerminal && lastRound && !task.archived_at" class="next muted">{{ t('可以在下面接着说，Agent 会在同一个工作区里继续。') }}</p>
         </div>
         <button v-if="!atBottom && running" class="btn primary latest" @click="toBottom">{{ t('回到最新') }}</button>
       </div>
@@ -384,6 +504,7 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
     </div>
 
     <aside v-if="task && panel" class="panel" :aria-label="t('右侧面板')">
+      <div :class="['panel-resizer', { active: resizingPanel }]" role="separator" aria-orientation="vertical" @pointerdown="startPanelResize" @dragstart.prevent @dblclick="prefs.panelWidth = 520" />
       <div class="p-head">
         <div class="seg" role="tablist">
           <button role="tab" :aria-selected="panel === 'diff'" :class="{ on: panel === 'diff' }" @click="openPanel('diff')">{{ t('改动') }}</button>
@@ -393,7 +514,7 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
         <button class="btn small ghost" :aria-label="t('关闭面板')" @click="openPanel(null)"><Icon name="x" /></button>
       </div>
       <div class="p-body">
-        <ChangesPanel v-if="panel === 'diff'" v-model:scope="scope" :task="task" :ready="isTerminal" />
+        <ChangesPanel v-if="panel === 'diff'" v-model:scope="scope" :task="task" :turns="turns" :ready="isTerminal" />
         <RecordPanel v-else :task="task" :events="events" :conn="conn" />
       </div>
     </aside>
@@ -402,12 +523,13 @@ const applyCmd = computed(() => `curl -sf -H "X-API-Key: $HOUSTON_API_KEY" '${lo
 
 <style scoped>
 .detail { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 0; }
-.detail.open { grid-template-columns: minmax(0, 1fr) min(500px, 38vw); }
+.detail.open { grid-template-columns: minmax(0, 1fr) min(var(--panel-w, 520px), 70vw); }
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
-header { flex: none; display: flex; align-items: flex-start; gap: 16px; padding: 14px 32px 0; }
+header { flex: none; display: flex; align-items: flex-start; gap: 16px; padding: 14px 32px 0 calc(32px + var(--side-gap, 0px)); transition: padding-left .22s cubic-bezier(.22, 1, .36, 1); }
 .head-l { flex: 1; min-width: 0; }
-h1 { font-size: 18px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h1 { font-size: 18px; line-height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+.title-edit { width: 100%; height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: 700 18px/26px var(--sans); box-shadow: 0 0 0 1.5px var(--fg-2); outline: 0; }
 .meta { display: flex; gap: 4px 14px; flex-wrap: wrap; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 .meta a { color: var(--muted); }
 .st { display: inline-flex; align-items: center; gap: 6px; color: var(--fg); }
@@ -442,14 +564,20 @@ h1 { font-size: 18px; line-height: 26px; white-space: nowrap; overflow: hidden; 
 .latest { position: sticky; bottom: 8px; left: 50%; translate: -50% 0; }
 .pad { padding: 32px; }
 
-.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); }
+.panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
+.panel-resizer { position: absolute; top: 0; left: -6px; bottom: 0; width: 12px; cursor: col-resize; z-index: 25; touch-action: none; }
+.panel-resizer::before { content: ''; position: absolute; top: 50%; left: 5px; width: 2px; height: 28px; translate: 0 -50%; border-radius: 2px; background: var(--line-strong); opacity: .55; transition: opacity .12s; }
+.panel-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; background: transparent; transition: background .12s; }
+.panel-resizer:hover::after, .panel-resizer.active::after { background: var(--fg-2); width: 3px; left: 4.5px; }
+.panel-resizer:hover::before, .panel-resizer.active::before { opacity: 0; }
 .p-head { flex: none; height: 56px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
-.p-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 32px; }
+.p-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 16px 32px; }
 
 /* 窄屏：面板浮在对话上面 */
 @media (max-width: 1100px) {
   .detail.open { grid-template-columns: minmax(0, 1fr) 0; }
   .panel { position: fixed; right: 0; top: 0; bottom: 0; width: min(520px, 92vw); z-index: 20; box-shadow: var(--shadow-pop); }
+  .panel-resizer { display: none; }
 }
 @media (max-width: 760px) {
   header, .trackbar { padding-left: 12px; padding-right: 12px; }

@@ -73,7 +73,7 @@ const defaultKey = computed(() => llmKeys.value?.find((k) => k.id === prefs.keyI
         <section class="group">
           <div class="item"><div>{{ t('用户名') }}<div class="d">{{ user?.username }}</div></div></div>
           <div class="item">
-            <div>{{ t('密码') }}<div class="d">{{ t('修改后，其他设备和浏览器上的登录都会失效') }}</div></div>
+            <div>{{ t('密码') }}<div class="d">{{ t('修改后其他设备的登录会失效') }}</div></div>
             <button v-if="!pw" class="btn small" @click="pw = { current: '', next: '', again: '' }">{{ t('修改密码') }}</button>
           </div>
           <form v-if="pw" class="pw" @submit.prevent="changePassword">
@@ -83,16 +83,15 @@ const defaultKey = computed(() => llmKeys.value?.find((k) => k.id === prefs.keyI
             <p v-if="pwError" class="error" role="alert">{{ pwError }}</p>
             <div class="acts"><button class="btn primary small" :disabled="pwBusy">{{ t('保存') }}</button><button type="button" class="btn small" @click="pw = null; pwError = ''">{{ t('取消') }}</button></div>
           </form>
-          <div class="item"><div>{{ t('登出') }}<div class="d">{{ t('整页刷新，内存里不留数据') }}</div></div><button class="btn small danger" @click="logout">{{ t('登出') }}</button></div>
+          <div class="item"><div>{{ t('登出') }}</div><button class="btn small danger" @click="logout">{{ t('登出') }}</button></div>
         </section>
-        <p class="note">{{ t('API Key 不受改密码影响，不用了请在 API Keys 里作废。') }}</p>
       </template>
 
       <template v-else-if="tab === 'prefs'">
         <section class="group">
           <h2>{{ t('界面') }}</h2>
           <div class="item">
-            <div>{{ t('语言') }}<div class="d">{{ t('只翻译界面。Agent 的回复和日志保持原样') }}</div></div>
+            <div>{{ t('语言') }}</div>
             <div class="seg sm"><button :class="{ on: locale === 'zh' }" @click="locale = 'zh'">中文</button><button :class="{ on: locale === 'en' }" @click="locale = 'en'">English</button></div>
           </div>
           <div class="item">
@@ -104,7 +103,7 @@ const defaultKey = computed(() => llmKeys.value?.find((k) => k.id === prefs.keyI
           <h2>{{ t('通知') }}</h2>
           <div class="item">
             <div>{{ t('任务完成或失败时通知我') }}
-              <div class="d">{{ !canNotify ? t('这个浏览器不支持通知') : denied ? t('浏览器拒绝了通知权限，需要在浏览器的网站设置里打开') : t('浏览器通知。切到别的标签页也能知道；页面关着时不会通知') }}</div>
+              <div v-if="!canNotify || denied" class="d">{{ !canNotify ? t('这个浏览器不支持通知') : t('浏览器已禁止通知，请在网站设置中开启') }}</div>
             </div>
             <button class="toggle" role="switch" :aria-checked="prefs.notify" :disabled="!canNotify" :aria-label="t('任务完成或失败时通知我')" @click="toggleNotify" />
           </div>
@@ -112,18 +111,17 @@ const defaultKey = computed(() => llmKeys.value?.find((k) => k.id === prefs.keyI
         <section class="group">
           <h2>{{ t('新建任务的默认值') }}</h2>
           <div class="item">
-            <div>{{ t('模型凭证') }}<div class="d">{{ t('不选就用上次用的那份') }}</div></div>
+            <div>{{ t('模型凭证') }}</div>
             <select v-model="prefs.keyId" class="select" @change="prefs.model = ''">
               <option value="">{{ t('上次用的') }}</option>
               <option v-for="k in llmKeys" :key="k.id" :value="k.id">{{ k.name }}</option>
             </select>
           </div>
           <div v-if="defaultKey" class="item">
-            <div>{{ t('模型') }}<div class="d">{{ t('每一轮都可以在输入框里换') }}</div></div>
+            <div>{{ t('模型') }}</div>
             <input v-model="prefs.model" class="input mono small-input" maxlength="100" spellcheck="false" :placeholder="defaultKey.model" />
           </div>
         </section>
-        <p class="note">{{ t('偏好只存在这个浏览器里。') }}</p>
       </template>
 
       <Model v-else-if="tab === 'model'" />

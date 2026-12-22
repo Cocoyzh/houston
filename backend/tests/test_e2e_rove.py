@@ -1,7 +1,7 @@
 """S2-D5 端到端：真实 GitHub 仓库 + Docker 沙箱里的真实 Rove + 真实 LLM。
 
 运行（默认被 addopts 排除）：
-    set -a; source /path/to/rove/.env; set +a
+    set -a; source ~/Projects/CodeHarness/.env; set +a
     cd backend && uv run pytest -m e2e -s
 
 走的是生产路径：POST /tasks（ls-remote 钉 SHA）→ 认领 → execute_task（拉取 → 基线 → Rove → 产物）。

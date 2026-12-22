@@ -86,6 +86,15 @@ _URL_FORBIDDEN = re.compile(r"[\x00-\x20\x7f]")
 _HOST_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 
+class TaskUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _strip_title(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+
 class TaskRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
